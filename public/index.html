@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Halo 内容采集发布助手</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">H</div>
+      <div>
+        <h1>Halo 内容采集发布助手</h1>
+        <p>采集 · AI 处理 · 预览 · 定时发布</p>
+      </div>
+    </div>
+    <div class="status-wrap">
+      <span id="statusDot" class="status-dot"></span>
+      <span id="statusText">正在检查配置...</span>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="config">配置</button>
+    <button class="tab" data-tab="collect">采集</button>
+    <button class="tab" data-tab="drafts">草稿箱 <span id="draftCount" class="badge">0</span></button>
+    <button class="tab" data-tab="jobs">发布队列 <span id="jobCount" class="badge">0</span></button>
+    <button class="tab" data-tab="logs">日志</button>
+  </nav>
+
+  <main>
+    <!-- 配置 -->
+    <section class="page active" id="page-config">
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>Halo 站点</h2>
+            <span class="hint">Halo 2.x · Bearer Token</span>
+          </div>
+          <div class="form-row">
+            <label>站点地址</label>
+            <input id="haloUrl" type="url" placeholder="https://blog.example.com">
+            <small>填写博客根地址，不要带 /admin 等路径。</small>
+          </div>
+          <div class="form-row">
+            <label>API Token</label>
+            <input id="haloToken" type="password" placeholder="已配置时留空保持不变">
+            <small>在 Halo 控制台「个人设置 → API 密钥」创建，需要文章与附件权限。</small>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="saveSettings">保存配置</button>
+            <button class="btn" id="testHalo">测试连接</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>AI 处理</h2>
+            <label class="switch"><input type="checkbox" id="aiEnabled"><span>启用</span></label>
+          </div>
+          <div class="form-row">
+            <label>API 地址</label>
+            <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1">
+            <small>兼容 OpenAI Chat Completions 的接口均可，例如 DeepSeek、通义等。</small>
+          </div>
+          <div class="grid two tight">
+            <div class="form-row">
+              <label>API Key</label>
+              <input id="aiKey" type="password" placeholder="已配置时留空保持不变">
+            </div>
+            <div class="form-row">
+              <label>模型</label>
+              <input id="aiModel" type="text" placeholder="gpt-4o-mini">
+            </div>
+          </div>
+          <div class="form-row">
+            <label>改写提示词</label>
+            <textarea id="aiPrompt" rows="5"></textarea>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="saveAi">保存 AI 配置</button>
+            <button class="btn" id="testAi">测试 AI</button>
+          </div>
+        </div>
+
+        <div class="card full">
+          <div class="card-head">
+            <h2>采集与发布</h2>
+          </div>
+          <div class="grid three tight">
+            <div class="form-row">
+              <label>User-Agent</label>
+              <input id="userAgent" type="text">
+            </div>
+            <div class="form-row">
+              <label>RSS 单次采集条数</label>
+              <input id="rssLimit" type="number" min="1" max="50">
+            </div>
+            <div class="form-row inline-check">
+              <label class="check"><input type="checkbox" id="uploadImages"><span>发布前自动转存外链图片到 Halo 附件库</span></label>
+            </div>
+          </div>
+          <div class="btn-row"><button class="btn primary" id="saveCollector">保存采集设置</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 采集 -->
+    <section class="page" id="page-collect">
+      <div class="card">
+        <div class="card-head"><h2>采集内容</h2><span class="hint">采集结果会自动进入草稿箱</span></div>
+        <div class="segmented" id="collectTypes">
+          <button class="seg active" data-type="url">网页链接</button>
+          <button class="seg" data-type="rss">RSS 订阅</button>
+          <button class="seg" data-type="wechat">公众号文章</button>
+          <button class="seg" data-type="manual">手动输入</button>
+          <button class="seg" data-type="file">本地文件</button>
+        </div>
+
+        <div class="collect-input" id="collectInput">
+          <div class="form-row" data-source="url rss wechat">
+            <label id="inputLabel">文章地址</label>
+            <input id="collectValue" type="text" placeholder="https://...">
+            <small id="inputHint">支持普通网页文章；公众号文章请切换到「公众号文章」。</small>
+          </div>
+          <div class="form-row hidden" data-source="manual">
+            <label>标题与正文</label>
+            <textarea id="manualValue" rows="12" placeholder="第一行会作为标题，其余作为正文 Markdown"></textarea>
+          </div>
+          <div class="form-row hidden" data-source="file">
+            <label>选择文件（.md / .txt / .html / .docx）</label>
+            <input id="fileInput" type="file" accept=".md,.markdown,.txt,.html,.htm,.docx">
+            <small>文件内容只在本地处理后发送给 Halo，不经过第三方服务。</small>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="doCollect">开始采集</button>
+            <button class="btn" id="clearCollect">清空</button>
+          </div>
+        </div>
+        <div id="collectResult" class="notice hidden"></div>
+      </div>
+    </section>
+
+    <!-- 草稿箱 -->
+    <section class="page" id="page-drafts">
+      <div class="editor-layout">
+        <aside class="card draft-list-card">
+          <div class="card-head"><h2>草稿列表</h2><button class="btn small" id="newDraft">新建</button></div>
+          <input id="draftSearch" class="search" type="text" placeholder="搜索标题">
+          <div id="draftList" class="draft-list"></div>
+        </aside>
+
+        <div class="card editor-card">
+          <div class="editor-head">
+            <div>
+              <h2 id="editorTitle">选择或新建一篇草稿</h2>
+              <p id="editorMeta" class="hint"></p>
+            </div>
+            <div class="editor-actions">
+              <button class="btn small" id="togglePreview">预览</button>
+              <button class="btn small danger-ghost" id="deleteDraft">删除</button>
+            </div>
+          </div>
+          <div id="editorEmpty" class="empty-state">从左侧选择草稿，或在「采集」页导入文章。</div>
+          <div id="editorBody" class="hidden">
+            <div class="grid two tight">
+              <div class="form-row"><label>标题</label><input id="draftTitle" type="text"></div>
+              <div class="form-row"><label>别名 Slug</label><input id="draftSlug" type="text"></div>
+            </div>
+            <div class="form-row"><label>摘要</label><textarea id="draftSummary" rows="2"></textarea></div>
+            <div class="grid two tight">
+              <div class="form-row"><label>标签（英文逗号分隔）</label><input id="draftTags" type="text"></div>
+              <div class="form-row"><label>分类（英文逗号分隔）</label><input id="draftCategories" type="text"></div>
+            </div>
+            <div class="form-row"><label>封面图地址</label><input id="draftCover" type="text"></div>
+            <div class="form-row">
+              <label>正文 Markdown</label>
+              <textarea id="draftContent" class="markdown-editor" rows="18" spellcheck="false"></textarea>
+            </div>
+            <div class="toolbar">
+              <button class="btn" id="saveDraftLocal">保存本地</button>
+              <select id="aiMode" class="select">
+                <option value="all">AI 全部处理</option>
+                <option value="rewrite">仅改写润色</option>
+                <option value="summary">生成摘要标签</option>
+                <option value="tags">仅生成标签</option>
+              </select>
+              <button class="btn" id="doAi">AI 处理</button>
+              <button class="btn" id="doUploadImages">图片转存</button>
+            </div>
+            <div class="toolbar publish-toolbar">
+              <button class="btn" id="saveHalo">同步为 Halo 草稿</button>
+              <button class="btn primary" id="publishNow">立即发布</button>
+              <input id="scheduleTime" type="datetime-local" class="datetime">
+              <button class="btn" id="scheduleOne">定时发布</button>
+            </div>
+            <div class="toolbar">
+              <button class="btn ghost" id="openBatch">批量定时发布</button>
+              <span id="draftHaloInfo" class="hint"></span>
+            </div>
+          </div>
+          <div id="previewPane" class="preview-pane hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 发布队列 -->
+    <section class="page" id="page-jobs">
+      <div class="card">
+        <div class="card-head"><h2>定时与批量发布队列</h2><button class="btn small" id="refreshJobs">刷新</button></div>
+        <div id="jobList" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- 日志 -->
+    <section class="page" id="page-logs">
+      <div class="card">
+        <div class="card-head"><h2>运行日志</h2><button class="btn small" id="refreshLogs">刷新</button></div>
+        <div id="logList" class="log-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 批量定时弹窗 -->
+  <div id="batchModal" class="modal hidden">
+    <div class="modal-box">
+      <h2>批量定时发布</h2>
+      <p class="hint">勾选要加入队列的草稿，设置统一发布时间。</p>
+      <div id="batchDraftList" class="batch-list"></div>
+      <div class="form-row"><label>发布时间</label><input id="batchTime" type="datetime-local"></div>
+      <div class="btn-row">
+        <button class="btn primary" id="confirmBatch">加入队列</button>
+        <button class="btn" id="closeBatch">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
