@@ -1,6 +1,7 @@
 const { fetchWithTimeout, markdownToHtml, slugify, safeError } = require('./utils');
 
 const CONSOLE = '/apis/api.console.halo.run/v1alpha1';
+const CORE = '/apis/content.halo.run/v1alpha1';
 
 function isValidationError(err) {
   return /400|422|required|unknown field|unrecognized field|invalid/i.test(safeError(err));
@@ -138,7 +139,11 @@ class HaloClient {
       post: {
         apiVersion: 'content.halo.run/v1alpha1',
         kind: 'Post',
-        metadata: { name: draft.haloName || '' },
+        // 新建文章必须带 generateName，传空 name 会让 Halo 500；
+        // 只有更新已有文章时才用明确的 metadata.name。
+        metadata: draft.haloName
+          ? { name: draft.haloName }
+          : { generateName: 'post-' },
         spec,
       },
       content: {
@@ -149,32 +154,74 @@ class HaloClient {
     };
   }
 
+  // 读取文章最新对象（core API），用它拿到真实的 metadata.version。
+  // 创建接口返回的 version 往往不是最终值，直接拿去 PUT 会 409。
+  async getPost(name) {
+    try {
+      return await this.request(`${CORE}/posts/${encodeURIComponent(name)}`, {}, 15000);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async publishPost(name) {
+    return this.request(`${CONSOLE}/posts/${encodeURIComponent(name)}/publish`, { method: 'PUT' }, 30000);
+  }
+
+  async unpublishPost(name) {
+    return this.request(`${CONSOLE}/posts/${encodeURIComponent(name)}/unpublish`, { method: 'PUT' }, 30000);
+  }
+
   async createOrUpdatePost(draft, published = false) {
     if (!this.configured()) throw new Error('请先在「配置」页面填写 Halo 站点地址和 API Token');
     const tags = await this.resolveNames(draft.tags || [], 'tags');
     const categories = await this.resolveNames(draft.categories || [], 'categories');
     const enriched = { ...draft, tags, categories };
     const name = draft.haloName;
-    const method = name ? 'PUT' : 'POST';
-    const apiPath = name ? `${CONSOLE}/posts/${encodeURIComponent(name)}` : `${CONSOLE}/posts`;
 
-    const send = async (legacy) => {
-      const payload = this.buildPayload(enriched, published, legacy);
-      return this.request(apiPath, { method, body: payload });
-    };
-
-    try {
-      return await send(false);
-    } catch (err) {
-      if (isValidationError(err)) {
+    // 新建：必须带 metadata.generateName，空 name 会触发 Halo 500。
+    // 先建成草稿，发布状态用专用 /publish 接口处理。
+    if (!name) {
+      const payload = this.buildPayload(enriched, false, false);
+      const created = await this.request(`${CONSOLE}/posts`, { method: 'POST', body: payload });
+      const createdName = created?.metadata?.name;
+      if (published && createdName) {
         try {
-          return await send(true);
-        } catch (legacyErr) {
-          throw new Error(`新版字段失败且兼容模式也失败：${safeError(err)} / ${safeError(legacyErr)}`);
+          await this.publishPost(createdName);
+        } catch (err) {
+          throw new Error(`文章已创建（${createdName}），但发布失败：${safeError(err)}`);
         }
       }
-      throw err;
+      return created;
     }
+
+    // 更新：先读最新版本，用真实 version 合并 spec，避免 409。
+    const current = await this.getPost(name);
+    if (!current) throw new Error(`Halo 中找不到文章 ${name}，请重新采集或同步`);
+    const spec = this.buildPayload(enriched, false, false).post.spec;
+    const post = {
+      apiVersion: current.apiVersion || 'content.halo.run/v1alpha1',
+      kind: current.kind || 'Post',
+      metadata: { ...current.metadata, name },
+      spec: { ...current.spec, ...spec },
+    };
+    delete post.status;
+    const updated = await this.request(`${CONSOLE}/posts/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: { post, content: this.buildPayload(enriched, false, false).content },
+    });
+
+    // 发布/取消发布用专用接口，不依赖 spec.publish 字段。
+    if (published) {
+      await this.publishPost(name);
+    } else if (current.spec?.publish) {
+      try {
+        await this.unpublishPost(name);
+      } catch (_) {
+        // 取消发布失败不影响保存，保留原状态。
+      }
+    }
+    return updated;
   }
 
   async getDefaultPolicy() {
