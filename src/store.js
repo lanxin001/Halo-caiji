@@ -22,9 +22,21 @@ const DEFAULTS = {
       uploadImages: true,
       rssLimit: 10,
     },
+    search: {
+      provider: 'tavily',
+      apiKey: '',
+      googleCx: '',
+      market: 'zh-CN',
+      country: 'cn',
+      language: 'zh-CN',
+      maxResults: 10,
+      timeRange: 'week',
+    },
   },
   drafts: [],
   jobs: [],
+  searchTasks: [],
+  searchRuns: [],
   logs: [],
 };
 
@@ -55,6 +67,8 @@ function load() {
   state = deepMerge(DEFAULTS, saved);
   if (!Array.isArray(state.drafts)) state.drafts = [];
   if (!Array.isArray(state.jobs)) state.jobs = [];
+  if (!Array.isArray(state.searchTasks)) state.searchTasks = [];
+  if (!Array.isArray(state.searchRuns)) state.searchRuns = [];
   if (!Array.isArray(state.logs)) state.logs = [];
   return state;
 }

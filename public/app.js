@@ -3,6 +3,8 @@ const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
 let settings = null;
 let drafts = [];
+let searchTasks = [];
+let searchRuns = [];
 let currentDraftId = null;
 let collectType = 'url';
 let previewVisible = false;
@@ -33,6 +35,7 @@ function toast(message, type = '') {
 function switchTab(name) {
   $$('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === name));
   $$('.page').forEach((page) => page.classList.toggle('active', page.id === `page-${name}`));
+  if (name === 'search') { loadSearchTasks(); loadSearchRuns(); }
   if (name === 'drafts') loadDrafts();
   if (name === 'jobs') loadJobs();
   if (name === 'logs') loadLogs();
@@ -59,6 +62,15 @@ async function loadSettings() {
   $('#userAgent').value = settings.collector.userAgent || '';
   $('#rssLimit').value = settings.collector.rssLimit || 10;
   $('#uploadImages').checked = Boolean(settings.collector.uploadImages);
+  $('#searchProvider').value = settings.search.provider || 'tavily';
+  $('#searchApiKey').value = '';
+  $('#searchApiKey').placeholder = settings.search.hasKey ? '已配置，留空保持不变' : '请填写 API Key';
+  $('#searchGoogleCx').value = settings.search.googleCx || '';
+  $('#searchMarket').value = settings.search.market || 'zh-CN';
+  $('#searchCountry').value = settings.search.country || 'cn';
+  $('#searchLanguage').value = settings.search.language || 'zh-CN';
+  $('#searchMaxResults').value = settings.search.maxResults || 10;
+  $('#searchTimeRange').value = settings.search.timeRange || 'week';
   updateStatus(Boolean(settings.halo.hasToken), settings.halo.hasToken ? 'Halo 已配置' : 'Halo 未配置');
 }
 
@@ -74,16 +86,179 @@ async function saveConfig(section) {
       model: $('#aiModel').value.trim(),
       prompt: $('#aiPrompt').value.trim(),
     };
-  } else {
+  } else if (section === 'collector') {
     payload.settings.collector = {
       userAgent: $('#userAgent').value.trim(),
       rssLimit: Number($('#rssLimit').value) || 10,
       uploadImages: $('#uploadImages').checked,
     };
+  } else {
+    payload.settings.search = {
+      provider: $('#searchProvider').value,
+      apiKey: $('#searchApiKey').value.trim(),
+      googleCx: $('#searchGoogleCx').value.trim(),
+      market: $('#searchMarket').value.trim(),
+      country: $('#searchCountry').value.trim(),
+      language: $('#searchLanguage').value.trim(),
+      maxResults: Number($('#searchMaxResults').value) || 10,
+      timeRange: $('#searchTimeRange').value,
+    };
   }
   await api('/api/settings', { method: 'POST', body: payload });
   await loadSettings();
   toast('配置已保存', 'success');
+}
+
+// ---------- 自动检索 ----------
+function commaValues(selector) {
+  return String($(selector).value || '').split(/[,，\n]/).map((v) => v.trim()).filter(Boolean);
+}
+
+function renderSearchTasks() {
+  $('#searchTaskCount').textContent = searchTasks.length;
+  $('#searchTaskList').innerHTML = searchTasks.length ? `
+    <table><thead><tr><th>任务</th><th>关键词</th><th>间隔</th><th>下次运行</th><th>最近结果</th><th>状态</th><th>操作</th></tr></thead><tbody>
+    ${searchTasks.map((task) => `<tr>
+      <td><strong>${escapeHtml(task.name)}</strong></td>
+      <td>${escapeHtml((task.keywords || []).join('、'))}</td>
+      <td>${task.intervalMinutes} 分钟</td>
+      <td>${task.enabled ? formatTime(task.nextRunAt) : '已停用'}</td>
+      <td>${escapeHtml(task.lastRunSummary || '未运行')}</td>
+      <td><span class="status-pill ${task.enabled ? 'scheduled' : 'draft'}">${task.enabled ? '运行中' : '已停用'}</span></td>
+      <td><div class="row-actions">
+        <button class="btn small primary" data-run-task="${task.id}">立即运行</button>
+        <button class="btn small" data-edit-task="${task.id}">编辑</button>
+        <button class="btn small" data-toggle-task="${task.id}" data-enabled="${task.enabled}">${task.enabled ? '停用' : '启用'}</button>
+        <button class="btn small danger-ghost" data-delete-task="${task.id}">删除</button>
+      </div></td>
+    </tr>`).join('')}
+    </tbody></table>` : '<div class="empty-state">还没有检索任务，点「新建任务」开始。</div>';
+
+  $$('[data-run-task]').forEach((btn) => btn.addEventListener('click', () => runTask(btn.dataset.runTask)));
+  $$('[data-edit-task]').forEach((btn) => btn.addEventListener('click', () => {
+    openSearchTask(searchTasks.find((t) => t.id === btn.dataset.editTask));
+  }));
+  $$('[data-toggle-task]').forEach((btn) => btn.addEventListener('click', () => toggleTask(btn.dataset.toggleTask, btn.dataset.enabled !== 'true')));
+  $$('[data-delete-task]').forEach((btn) => btn.addEventListener('click', () => deleteTask(btn.dataset.deleteTask)));
+}
+
+async function loadSearchTasks() {
+  const data = await api('/api/search/tasks');
+  searchTasks = data.tasks;
+  renderSearchTasks();
+}
+
+function openSearchTask(task = null) {
+  $('#searchTaskEditor').classList.remove('hidden');
+  $('#searchTaskEditorTitle').textContent = task ? '编辑检索任务' : '新建检索任务';
+  $('#taskId').value = task?.id || '';
+  $('#taskName').value = task?.name || '';
+  $('#taskKeywords').value = (task?.keywords || []).join(',');
+  $('#taskExcludeTerms').value = (task?.excludeTerms || []).join(',');
+  $('#taskIncludeSites').value = (task?.includeSites || []).join(',');
+  $('#taskExcludeSites').value = (task?.excludeSites || []).join(',');
+  $('#taskTimeRange').value = task?.timeRange || 'week';
+  $('#taskLimit').value = task?.limit || 10;
+  $('#taskMinChars').value = task?.minChars || 100;
+  $('#taskDefaultTags').value = (task?.defaultTags || []).join(',');
+  $('#taskDefaultCategories').value = (task?.defaultCategories || []).join(',');
+  $('#taskAiEnabled').checked = Boolean(task?.aiEnabled);
+  $('#taskAiMode').value = task?.aiMode || 'all';
+  $('#taskAiPrompt').value = task?.aiPrompt || '';
+  $('#taskEnabled').checked = Boolean(task?.enabled);
+  $('#taskInterval').value = task?.intervalMinutes || 60;
+  $('#searchTaskEditor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function taskPayload() {
+  return {
+    name: $('#taskName').value.trim(),
+    keywords: commaValues('#taskKeywords'),
+    excludeTerms: commaValues('#taskExcludeTerms'),
+    includeSites: commaValues('#taskIncludeSites'),
+    excludeSites: commaValues('#taskExcludeSites'),
+    timeRange: $('#taskTimeRange').value,
+    limit: Number($('#taskLimit').value) || 10,
+    minChars: Number($('#taskMinChars').value) || 0,
+    defaultTags: commaValues('#taskDefaultTags'),
+    defaultCategories: commaValues('#taskDefaultCategories'),
+    aiEnabled: $('#taskAiEnabled').checked,
+    aiMode: $('#taskAiMode').value,
+    aiPrompt: $('#taskAiPrompt').value.trim(),
+    enabled: $('#taskEnabled').checked,
+    intervalMinutes: Number($('#taskInterval').value) || 60,
+  };
+}
+
+async function saveSearchTask(runAfter = false) {
+  const id = $('#taskId').value;
+  const payload = taskPayload();
+  try {
+    let savedId = id;
+    if (id) {
+      await api(`/api/search/tasks/${id}`, { method: 'PUT', body: payload });
+    } else {
+      const result = await api('/api/search/tasks', { method: 'POST', body: payload });
+      savedId = result.task.id;
+    }
+    await loadSearchTasks();
+    toast('检索任务已保存', 'success');
+    if (runAfter) {
+      $('#searchTaskEditor').classList.add('hidden');
+      await runTask(savedId);
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function runTask(id) {
+  toast('正在检索并采集，请稍候...');
+  try {
+    const data = await api(`/api/search/tasks/${id}/run`, { method: 'POST', body: {} });
+    await loadSearchTasks();
+    await loadSearchRuns();
+    await loadDrafts();
+    toast(`检索完成：找到 ${data.run.found}，新增草稿 ${data.run.collected}，跳过 ${data.run.skipped}`, 'success');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function toggleTask(id, enabled) {
+  try {
+    await api(`/api/search/tasks/${id}/toggle`, { method: 'POST', body: { enabled } });
+    await loadSearchTasks();
+    toast(enabled ? '任务已启用' : '任务已停用');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function deleteTask(id) {
+  if (!confirm('确定删除这个检索任务？已采集的草稿会保留。')) return;
+  await api(`/api/search/tasks/${id}`, { method: 'DELETE' });
+  await loadSearchTasks();
+  toast('任务已删除');
+}
+
+function renderSearchRuns() {
+  $('#searchRunList').innerHTML = searchRuns.length ? `
+    <table><thead><tr><th>任务</th><th>开始时间</th><th>状态</th><th>找到</th><th>新增</th><th>跳过</th><th>说明</th></tr></thead><tbody>
+    ${searchRuns.map((run) => `<tr>
+      <td>${escapeHtml(run.taskName || '')}</td>
+      <td>${formatTime(run.startedAt)}</td>
+      <td><span class="status-pill ${run.status}">${run.status}</span></td>
+      <td>${run.found}</td><td>${run.collected}</td><td>${run.skipped}</td>
+      <td>${escapeHtml(run.error || run.errors?.map((e) => e.error).slice(0, 2).join('；') || '')}</td>
+    </tr>`).join('')}
+    </tbody></table>` : '<div class="empty-state">暂无运行记录</div>';
+}
+
+async function loadSearchRuns() {
+  const data = await api('/api/search/runs');
+  searchRuns = data.runs;
+  renderSearchRuns();
 }
 
 // ---------- 采集 ----------
@@ -419,6 +594,23 @@ function bindEvents() {
   $('#saveSettings').addEventListener('click', () => saveConfig('halo').catch((e) => toast(e.message, 'error')));
   $('#saveAi').addEventListener('click', () => saveConfig('ai').catch((e) => toast(e.message, 'error')));
   $('#saveCollector').addEventListener('click', () => saveConfig('collector').catch((e) => toast(e.message, 'error')));
+  $('#saveSearchSettings').addEventListener('click', () => saveConfig('search').catch((e) => toast(e.message, 'error')));
+  $('#testSearchBtn').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/search/test', {
+        method: 'POST',
+        body: { settings: { provider: $('#searchProvider').value, apiKey: $('#searchApiKey').value.trim(), googleCx: $('#searchGoogleCx').value.trim() } },
+      });
+      toast(`搜索连接正常，返回 ${data.result.count} 条结果`, 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  $('#newSearchTask').addEventListener('click', () => openSearchTask());
+  $('#closeSearchTask').addEventListener('click', () => $('#searchTaskEditor').classList.add('hidden'));
+  $('#saveSearchTask').addEventListener('click', () => saveSearchTask(false));
+  $('#runSearchTaskFromEditor').addEventListener('click', () => saveSearchTask(true));
+  $('#refreshSearchRuns').addEventListener('click', loadSearchRuns);
   $('#testHalo').addEventListener('click', async () => {
     try {
       const data = await api('/api/settings/test-halo', {
@@ -484,6 +676,8 @@ async function init() {
     await loadSettings();
     await loadDrafts();
     await loadJobs();
+    await loadSearchTasks();
+    await loadSearchRuns();
   } catch (err) {
     toast(`初始化失败：${err.message}`, 'error');
   }

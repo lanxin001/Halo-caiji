@@ -46,13 +46,14 @@ async function callChatCompletion(settings, systemPrompt, userContent) {
   return content;
 }
 
-async function processArticle(article, mode = 'all', settings = {}) {
+async function processArticle(article, mode = 'all', settings = {}, overridePrompt = '') {
   if (!settings.enabled || !settings.apiKey) {
     return { article, skipped: true, reason: 'AI 未启用或未配置 API Key' };
   }
-  const systemPrompt = mode === 'all'
-    ? (settings.prompt || MODE_INSTRUCTIONS.rewrite)
-    : MODE_INSTRUCTIONS[mode] || MODE_INSTRUCTIONS.rewrite;
+  const systemPrompt = String(overridePrompt || '').trim()
+    || (mode === 'all'
+      ? (settings.prompt || MODE_INSTRUCTIONS.rewrite)
+      : MODE_INSTRUCTIONS[mode] || MODE_INSTRUCTIONS.rewrite);
   const userContent = [
     `原标题：${article.title || ''}`,
     `原摘要：${article.summary || ''}`,

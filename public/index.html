@@ -24,6 +24,7 @@
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="config">配置</button>
     <button class="tab" data-tab="collect">采集</button>
+    <button class="tab" data-tab="search">自动检索 <span id="searchTaskCount" class="badge">0</span></button>
     <button class="tab" data-tab="drafts">草稿箱 <span id="draftCount" class="badge">0</span></button>
     <button class="tab" data-tab="jobs">发布队列 <span id="jobCount" class="badge">0</span></button>
     <button class="tab" data-tab="logs">日志</button>
@@ -139,6 +140,100 @@
           </div>
         </div>
         <div id="collectResult" class="notice hidden"></div>
+      </div>
+    </section>
+
+    <!-- 自动检索 -->
+    <section class="page" id="page-search">
+      <div class="card">
+        <div class="card-head"><h2>搜索服务配置</h2><span class="hint">用于全网检索，API Key 只保存在本地</span></div>
+        <div class="grid three tight">
+          <div class="form-row">
+            <label>搜索服务</label>
+            <select id="searchProvider">
+              <option value="tavily">Tavily</option>
+              <option value="bing">Bing Web Search</option>
+              <option value="google">Google CSE</option>
+              <option value="brave">Brave Search</option>
+              <option value="serper">Serper</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>API Key</label>
+            <input id="searchApiKey" type="password" placeholder="已配置时留空保持不变">
+          </div>
+          <div class="form-row">
+            <label>Google 搜索引擎 ID（cx）</label>
+            <input id="searchGoogleCx" type="text" placeholder="仅 Google CSE 需要">
+          </div>
+          <div class="form-row"><label>市场 / 地区代码</label><input id="searchMarket" type="text" placeholder="zh-CN"></div>
+          <div class="form-row"><label>国家代码</label><input id="searchCountry" type="text" placeholder="cn"></div>
+          <div class="form-row"><label>语言</label><input id="searchLanguage" type="text" placeholder="zh-CN"></div>
+          <div class="form-row"><label>默认结果条数</label><input id="searchMaxResults" type="number" min="1" max="50"></div>
+          <div class="form-row">
+            <label>默认时间范围</label>
+            <select id="searchTimeRange">
+              <option value="all">不限</option><option value="day">一天内</option>
+              <option value="week">一周内</option><option value="month">一月内</option><option value="year">一年内</option>
+            </select>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" id="saveSearchSettings">保存搜索配置</button>
+          <button class="btn" id="testSearchBtn">测试搜索连接</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>检索任务</h2><button class="btn small primary" id="newSearchTask">新建任务</button></div>
+        <div id="searchTaskList" class="table-wrap"></div>
+      </div>
+
+      <div class="card hidden" id="searchTaskEditor">
+        <div class="card-head"><h2 id="searchTaskEditorTitle">新建检索任务</h2><button class="btn small" id="closeSearchTask">收起</button></div>
+        <input type="hidden" id="taskId">
+        <div class="grid two tight">
+          <div class="form-row"><label>任务名称</label><input id="taskName" type="text" placeholder="例如：酒店工程行业动态"></div>
+          <div class="form-row"><label>关键词（逗号分隔）</label><input id="taskKeywords" type="text" placeholder="酒店工程, 暖通改造, 节能"></div>
+        </div>
+        <div class="grid two tight">
+          <div class="form-row"><label>排除词（逗号分隔）</label><input id="taskExcludeTerms" type="text" placeholder="招聘, 广告"></div>
+          <div class="form-row"><label>限定站点（逗号分隔）</label><input id="taskIncludeSites" type="text" placeholder="example.com, news.cn"></div>
+        </div>
+        <div class="grid three tight">
+          <div class="form-row"><label>排除站点</label><input id="taskExcludeSites" type="text"></div>
+          <div class="form-row"><label>时间范围</label><select id="taskTimeRange">
+            <option value="all">不限</option><option value="day">一天内</option>
+            <option value="week">一周内</option><option value="month">一月内</option><option value="year">一年内</option>
+          </select></div>
+          <div class="form-row"><label>采集条数</label><input id="taskLimit" type="number" min="1" max="50"></div>
+        </div>
+        <div class="grid three tight">
+          <div class="form-row"><label>最小正文字数</label><input id="taskMinChars" type="number" min="0" placeholder="100"></div>
+          <div class="form-row"><label>默认标签</label><input id="taskDefaultTags" type="text"></div>
+          <div class="form-row"><label>默认分类</label><input id="taskDefaultCategories" type="text"></div>
+        </div>
+        <div class="grid two tight">
+          <div class="form-row inline-check"><label class="check"><input type="checkbox" id="taskAiEnabled"><span>对本任务使用 AI 处理</span></label></div>
+          <div class="form-row"><label>AI 模式</label><select id="taskAiMode">
+            <option value="all">全部处理</option><option value="rewrite">改写润色</option>
+            <option value="summary">摘要标签</option><option value="tags">仅标签</option>
+          </select></div>
+        </div>
+        <div class="form-row"><label>本任务独立 AI 提示词（留空用全局提示词）</label><textarea id="taskAiPrompt" rows="4"></textarea></div>
+        <div class="grid two tight">
+          <div class="form-row inline-check"><label class="check"><input type="checkbox" id="taskEnabled"><span>启用定时自动运行</span></label></div>
+          <div class="form-row"><label>运行间隔（分钟，最小 5）</label><input id="taskInterval" type="number" min="5" value="60"></div>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" id="saveSearchTask">保存任务</button>
+          <button class="btn" id="runSearchTaskFromEditor">保存并立即运行</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>运行历史</h2><button class="btn small" id="refreshSearchRuns">刷新</button></div>
+        <div id="searchRunList" class="table-wrap"></div>
       </div>
     </section>
 

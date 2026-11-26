@@ -4,6 +4,8 @@ const store = require('./store');
 const { HaloClient } = require('./halo');
 const { collectFromUrl, collectFromRss, collectFromFile } = require('./collector');
 const { processArticle, testConnection: testAi } = require('./ai');
+const { testSearch } = require('./search');
+const { runSearchTask, nextRunFromNow } = require('./searchRunner');
 const { markdownToHtml, slugify, truncate, newId, safeError } = require('./utils');
 const { getClient, findDraft, updateDraft, saveToHalo, uploadImages } = require('./publisher');
 const scheduler = require('./scheduler');
@@ -31,13 +33,51 @@ function mergeNested(target, patch) {
   return target;
 }
 
+function splitList(value) {
+  if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
+  return String(value || '').split(/[,，\n]/).map((v) => v.trim()).filter(Boolean);
+}
+
+function normalizeSearchTask(body = {}, existing = null) {
+  const source = { ...(existing || {}), ...body };
+  const task = {
+    id: existing?.id || newId(),
+    name: String(source.name || '未命名检索任务').trim(),
+    keywords: splitList(source.keywords),
+    excludeTerms: splitList(source.excludeTerms),
+    includeSites: splitList(source.includeSites),
+    excludeSites: splitList(source.excludeSites),
+    timeRange: source.timeRange || 'week',
+    limit: Math.max(1, Math.min(50, Number(source.limit || 10))),
+    minChars: Math.max(0, Number(source.minChars || 0)),
+    defaultTags: splitList(source.defaultTags),
+    defaultCategories: splitList(source.defaultCategories),
+    aiEnabled: Boolean(source.aiEnabled),
+    aiMode: source.aiMode || 'all',
+    aiPrompt: String(source.aiPrompt || ''),
+    enabled: Boolean(source.enabled),
+    intervalMinutes: Math.max(5, Number(source.intervalMinutes || 60)),
+    createdAt: existing?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    lastRunAt: existing?.lastRunAt || null,
+    lastRunStatus: existing?.lastRunStatus || null,
+    lastRunSummary: existing?.lastRunSummary || '',
+    nextRunAt: existing?.nextRunAt || null,
+  };
+  if (!task.keywords.length) throw new Error('请至少填写一个关键词');
+  if (task.enabled && (body.intervalMinutes !== undefined || !existing)) task.nextRunAt = nextRunFromNow(task);
+  return task;
+}
+
 function publicSettings() {
   const state = store.load();
   const copy = JSON.parse(JSON.stringify(state.settings));
   copy.halo.token = mask(copy.halo.token);
   copy.ai.apiKey = mask(copy.ai.apiKey);
+  copy.search.apiKey = mask(copy.search.apiKey);
   copy.halo.hasToken = Boolean(state.settings.halo.token);
   copy.ai.hasKey = Boolean(state.settings.ai.apiKey);
+  copy.search.hasKey = Boolean(state.settings.search.apiKey);
   return copy;
 }
 
@@ -84,11 +124,14 @@ app.post('/api/settings', (req, res) => {
     const next = JSON.parse(JSON.stringify(state.settings));
     const haloToken = incoming.halo?.token;
     const aiKey = incoming.ai?.apiKey;
+    const searchKey = incoming.search?.apiKey;
     mergeNested(next, incoming);
     if (haloToken && String(haloToken).startsWith('****')) next.halo.token = state.settings.halo.token;
     if (haloToken === '__CLEAR__') next.halo.token = '';
     if (aiKey && String(aiKey).startsWith('****')) next.ai.apiKey = state.settings.ai.apiKey;
     if (aiKey === '__CLEAR__') next.ai.apiKey = '';
+    if (searchKey && String(searchKey).startsWith('****')) next.search.apiKey = state.settings.search.apiKey;
+    if (searchKey === '__CLEAR__') next.search.apiKey = '';
     store.update((s) => {
       s.settings = next;
     });
@@ -125,6 +168,80 @@ app.post('/api/settings/test-ai', async (req, res) => {
   } catch (err) {
     res.json({ ok: false, error: safeError(err) });
   }
+});
+
+// 自动检索配置与任务
+app.post('/api/search/test', async (req, res) => {
+  try {
+    const state = store.load();
+    const settings = mergeNested(JSON.parse(JSON.stringify(state.settings.search)), req.body?.settings || {});
+    if (String(settings.apiKey || '').startsWith('****')) settings.apiKey = state.settings.search.apiKey;
+    const result = await testSearch(settings);
+    res.json({ ok: true, result });
+  } catch (err) {
+    res.json({ ok: false, error: safeError(err) });
+  }
+});
+
+app.get('/api/search/tasks', (_req, res) => {
+  res.json({ ok: true, tasks: store.load().searchTasks });
+});
+
+app.post('/api/search/tasks', (req, res) => {
+  try {
+    const task = normalizeSearchTask(req.body || {});
+    store.update((s) => s.searchTasks.unshift(task));
+    store.addLog('info', '已创建自动检索任务', task.name);
+    res.json({ ok: true, task });
+  } catch (err) {
+    jsonError(res, err);
+  }
+});
+
+app.put('/api/search/tasks/:id', (req, res) => {
+  try {
+    const existing = store.load().searchTasks.find((item) => item.id === req.params.id);
+    if (!existing) return res.status(404).json({ ok: false, error: '任务不存在' });
+    const task = normalizeSearchTask(req.body || {}, existing);
+    store.update((s) => {
+      const index = s.searchTasks.findIndex((item) => item.id === existing.id);
+      if (index >= 0) s.searchTasks[index] = task;
+    });
+    res.json({ ok: true, task });
+  } catch (err) {
+    jsonError(res, err);
+  }
+});
+
+app.delete('/api/search/tasks/:id', (req, res) => {
+  store.update((s) => {
+    s.searchTasks = s.searchTasks.filter((item) => item.id !== req.params.id);
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/search/tasks/:id/toggle', (req, res) => {
+  store.update((s) => {
+    const task = s.searchTasks.find((item) => item.id === req.params.id);
+    if (!task) return;
+    task.enabled = Boolean(req.body?.enabled);
+    task.nextRunAt = task.enabled ? nextRunFromNow(task) : null;
+    task.updatedAt = new Date().toISOString();
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/search/tasks/:id/run', async (req, res) => {
+  try {
+    const run = await runSearchTask(req.params.id);
+    res.json({ ok: run.status === 'done', run, drafts: store.load().drafts.filter((d) => run.draftIds.includes(d.id)) });
+  } catch (err) {
+    jsonError(res, err);
+  }
+});
+
+app.get('/api/search/runs', (_req, res) => {
+  res.json({ ok: true, runs: store.load().searchRuns.slice(0, 100) });
 });
 
 // 采集
@@ -388,7 +505,10 @@ app.use((err, _req, res, _next) => {
   jsonError(res, err, 400);
 });
 
-scheduler.start(async (draftId) => saveToHalo(draftId, true));
+scheduler.start(
+  async (draftId) => saveToHalo(draftId, true),
+  async (taskId) => runSearchTask(taskId),
+);
 
 app.listen(PORT, () => {
   console.log(`Halo 内容采集发布助手已启动: http://localhost:${PORT}`);
