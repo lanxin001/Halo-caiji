@@ -39,7 +39,11 @@ class HaloClient {
       data = { raw: text.slice(0, 1000) };
     }
     if (!response.ok) {
-      const message = data?.message || data?.reason || data?.raw || text.slice(0, 300);
+      let message = data?.message || data?.reason || data?.raw || text.slice(0, 300);
+      // Halo 的 403 响应体经常为空，补上可读说明，避免只显示 "403: "。
+      if (response.status === 403 && !String(message).trim()) {
+        message = '无权限访问该接口（Token 未授权对应模块，例如附件/存储）';
+      }
       const error = new Error(`Halo API ${response.status}: ${message}`);
       error.status = response.status;
       error.payload = data;
@@ -244,6 +248,7 @@ class HaloClient {
 
   async uploadImageFromUrl(imageUrl, userAgent = '') {
     if (!this.configured()) throw new Error('Halo 未配置，无法转存图片');
+    const PERMISSION_HINT = '当前 API Token 没有附件/存储模块权限，无法转存图片。请在 Halo 控制台 → 个人设置 → API 密钥，为该 Token 授予附件读写（或管理员）权限后重试。';
     try {
       const created = await this.request(`${CONSOLE}/attachments/-/upload-from-url`, {
         method: 'POST',
@@ -251,8 +256,10 @@ class HaloClient {
       }, 30000);
       const url = this.attachmentUrl(created);
       if (url) return { ok: true, url, source: 'upload-from-url' };
-    } catch (_) {
-      // 回退到本地下载后上传。
+    } catch (err) {
+      // 权限不足时不再走后续尝试，直接给出可操作的提示。
+      if (err?.status === 403) throw new Error(PERMISSION_HINT);
+      // 其他错误回退到本地下载后再上传。
     }
 
     const headers = { 'User-Agent': userAgent || 'Mozilla/5.0' };
@@ -290,6 +297,7 @@ class HaloClient {
         const url = this.attachmentUrl(created);
         if (url) return { ok: true, url, source: 'upload' };
       } catch (err) {
+        if (err?.status === 403) throw new Error(PERMISSION_HINT);
         lastError = err;
       }
     }

@@ -77,7 +77,13 @@ async function uploadImages(id) {
     content = content.replace(full, `![${alt || ''}](${target})`);
   }
   if (content !== draft.content) updateDraft(id, { content });
-  store.addLog('info', '图片转存完成', `${draft.title}：成功 ${uploaded}，失败 ${failed}`);
+  // 有失败时把第一张失败原因写进日志，便于在日志页直接定位（如 Token 无附件权限）。
+  const firstError = results.find((r) => r.status === 'failed')?.error;
+  store.addLog(
+    failed ? 'warn' : 'info',
+    '图片转存完成',
+    `${draft.title}：成功 ${uploaded}，失败 ${failed}${firstError ? `；首个失败原因：${firstError}` : ''}`
+  );
   return { total: matches.length, uploaded, failed, content, results };
 }
 

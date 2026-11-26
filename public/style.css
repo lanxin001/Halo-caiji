@@ -199,6 +199,7 @@ td .row-actions { display: flex; gap: 6px; }
 .log-list { display: flex; flex-direction: column; gap: 6px; font-family: Consolas, monospace; font-size: 12px; }
 .log-item { display: flex; gap: 12px; padding: 8px 10px; border-radius: 7px; background: var(--surface-soft); }
 .log-item.error { background: #fef2f2; color: #b91c1c; }
+.log-item.warn { background: #fff7ed; color: #9a3412; }
 .log-time { color: var(--muted); white-space: nowrap; }
 
 .modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: grid; place-items: center; z-index: 50; }

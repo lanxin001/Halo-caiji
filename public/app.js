@@ -580,7 +580,7 @@ async function loadJobs() {
 async function loadLogs() {
   const data = await api('/api/logs');
   $('#logList').innerHTML = data.logs.map((log) => `
-    <div class="log-item ${log.level === 'error' ? 'error' : ''}">
+    <div class="log-item ${log.level === 'error' ? 'error' : log.level === 'warn' ? 'warn' : ''}">
       <span class="log-time">${formatTime(log.time)}</span>
       <span>${escapeHtml(log.message)} ${escapeHtml(log.detail || '')}</span>
     </div>`).join('') || '<div class="empty-state">暂无日志</div>';
