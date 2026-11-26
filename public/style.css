@@ -116,6 +116,14 @@ textarea { resize: vertical; }
 
 .btn-row, .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .toolbar { margin-top: 12px; }
+
+.replace-box { border: 1px dashed #cbd5e1; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; background: var(--surface-soft); }
+.replace-head { display: flex; align-items: center; gap: 10px; }
+#replacePanel { margin-top: 10px; }
+.replace-controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+.replace-controls label { font-size: 13px; color: #334155; display: inline-flex; align-items: center; gap: 4px; }
+.replace-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#replaceResult { font-weight: 550; }
 .btn {
   border: 1px solid var(--border); background: #fff; color: var(--text);
   padding: 9px 15px; border-radius: 9px; cursor: pointer; font-size: 13px;

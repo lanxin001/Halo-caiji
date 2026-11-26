@@ -384,6 +384,7 @@ function fillEditor(draft) {
   $('#draftCategories').value = (draft.categories || []).join(',');
   $('#draftCover').value = draft.cover || '';
   $('#draftContent').value = draft.content || '';
+  setReplaceResult('');
   $('#draftHaloInfo').textContent = draft.haloName ? `Halo 文章：${draft.haloName}` : (draft.lastError || '');
   $('#editorEmpty').classList.add('hidden');
   $('#editorBody').classList.remove('hidden');
@@ -423,6 +424,81 @@ async function saveCurrentDraft(showToast = false) {
 function scheduleAutoSave() {
   clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(() => saveCurrentDraft().catch(() => {}), 1200);
+}
+
+// ---------- 内容替换 ----------
+function replaceTargets() {
+  const scope = $('#replaceScope').value;
+  const map = {
+    title: ['draftTitle'],
+    summary: ['draftSummary'],
+    content: ['draftContent'],
+    all: ['draftTitle', 'draftSummary', 'draftContent'],
+  };
+  return (map[scope] || map.content).map((id) => ({ id, el: $(`#${id}`) })).filter((t) => t.el);
+}
+
+function buildReplaceRegex() {
+  const find = $('#replaceFind').value;
+  if (!find) return null;
+  const isRegex = $('#replaceRegex').checked;
+  const caseSensitive = $('#replaceCase').checked;
+  const wholeWord = $('#replaceWord').checked;
+  let source = isRegex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (wholeWord && !isRegex) source = `\\b${source}\\b`;
+  try {
+    return new RegExp(source, caseSensitive ? 'g' : 'gi');
+  } catch (err) {
+    throw new Error(`正则表达式无效：${err.message}`);
+  }
+}
+
+function setReplaceResult(text) {
+  $('#replaceResult').textContent = text;
+}
+
+function countReplaceMatches() {
+  if (!currentDraftId) { setReplaceResult('请先选择一篇草稿'); return 0; }
+  let re;
+  try { re = buildReplaceRegex(); } catch (err) { setReplaceResult(err.message); return 0; }
+  if (!re) { setReplaceResult('请输入查找内容'); return 0; }
+  let total = 0;
+  for (const t of replaceTargets()) total += (t.el.value.match(re) || []).length;
+  setReplaceResult(`共 ${total} 处匹配`);
+  return total;
+}
+
+function applyReplace(all = false) {
+  if (!currentDraftId) { setReplaceResult('请先选择一篇草稿'); return; }
+  let re;
+  try { re = buildReplaceRegex(); } catch (err) { setReplaceResult(err.message); return; }
+  if (!re) { setReplaceResult('请输入查找内容'); return; }
+  const replacement = $('#replaceWith').value;
+  // 正则模式下把字面 \n 转成换行，便于替换成多行内容。
+  const finalReplacement = $('#replaceRegex').checked ? replacement.replace(/\\n/g, '\n') : replacement;
+  let changed = 0;
+  for (const t of replaceTargets()) {
+    const original = t.el.value;
+    if (all) {
+      t.el.value = original.replace(re, finalReplacement);
+    } else {
+      // 只替换第一处：用不带 g 的正则，避免匹配位置残留。
+      const one = new RegExp(re.source, re.flags.replace('g', ''));
+      t.el.value = original.replace(one, finalReplacement);
+    }
+    if (t.el.value !== original) {
+      changed += all ? (original.match(re) || []).length : 1;
+      if (t.id === 'draftContent') t.el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  if (!changed) { setReplaceResult('没有找到匹配内容'); return; }
+  countReplaceMatches();
+  saveCurrentDraft().then(() => {
+    setReplaceResult(`已替换 ${changed} 处并保存${all ? '' : '（可继续点「替换下一处」）'}`);
+    $('#editorTitle').textContent = $('#draftTitle').value.trim() || '未命名文章';
+    if (previewVisible) renderPreview();
+    toast(`已替换 ${changed} 处`, 'success');
+  }).catch((e) => setReplaceResult(`替换成功但保存失败：${e.message}`));
 }
 
 async function createDraft() {
@@ -651,6 +727,25 @@ function bindEvents() {
   ['draftTitle', 'draftSlug', 'draftSummary', 'draftTags', 'draftCategories', 'draftCover', 'draftContent'].forEach((id) => {
     $(`#${id}`).addEventListener('input', scheduleAutoSave);
   });
+  // 内容替换
+  $('#toggleReplace').addEventListener('click', () => {
+    const panel = $('#replacePanel');
+    const hidden = panel.classList.toggle('hidden');
+    $('#toggleReplace').textContent = hidden ? '🔍 内容替换' : '🔼 收起替换';
+    $('#replaceHint').textContent = hidden ? '' : '在当前草稿内查找并替换文字';
+    if (!hidden) countReplaceMatches();
+  });
+  ['replaceFind', 'replaceWith', 'replaceRegex', 'replaceCase', 'replaceWord', 'replaceScope'].forEach((id) => {
+    $(`#${id}`).addEventListener('input', countReplaceMatches);
+    $(`#${id}`).addEventListener('change', countReplaceMatches);
+  });
+  $('#replaceFind').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); applyReplace(false); }
+  });
+  $('#replaceCount').addEventListener('click', countReplaceMatches);
+  $('#replaceOne').addEventListener('click', () => applyReplace(false));
+  $('#replaceAll').addEventListener('click', () => applyReplace(true));
+
   $('#doAi').addEventListener('click', runAi);
   $('#doUploadImages').addEventListener('click', uploadDraftImages);
   $('#saveHalo').addEventListener('click', saveHaloDraft);

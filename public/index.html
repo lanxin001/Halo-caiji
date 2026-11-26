@@ -273,6 +273,36 @@
               <label>正文 Markdown</label>
               <textarea id="draftContent" class="markdown-editor" rows="18" spellcheck="false"></textarea>
             </div>
+            <div class="replace-box">
+              <div class="replace-head">
+                <button class="btn small ghost" id="toggleReplace" type="button">🔍 内容替换</button>
+                <span id="replaceHint" class="hint"></span>
+              </div>
+              <div id="replacePanel" class="hidden">
+                <div class="grid two tight">
+                  <div class="form-row"><label>查找</label><input id="replaceFind" type="text" placeholder="要查找的文字或正则"></div>
+                  <div class="form-row"><label>替换为</label><input id="replaceWith" type="text" placeholder="替换后的文字，可留空删除"></div>
+                </div>
+                <div class="replace-controls">
+                  <label><input type="checkbox" id="replaceRegex"> 正则</label>
+                  <label><input type="checkbox" id="replaceCase"> 区分大小写</label>
+                  <label><input type="checkbox" id="replaceWord"> 全字匹配</label>
+                  <select id="replaceScope" class="select">
+                    <option value="content">仅正文</option>
+                    <option value="title">仅标题</option>
+                    <option value="summary">仅摘要</option>
+                    <option value="all">全部字段</option>
+                  </select>
+                </div>
+                <div class="replace-actions">
+                  <button class="btn small" id="replaceCount" type="button">统计匹配</button>
+                  <button class="btn small" id="replaceOne" type="button">替换下一处</button>
+                  <button class="btn small primary" id="replaceAll" type="button">全部替换</button>
+                  <span id="replaceResult" class="hint"></span>
+                </div>
+                <p class="hint">正则模式下，「替换为」支持 $1、$2 引用分组；全部替换会自动保存并刷新预览。</p>
+              </div>
+            </div>
             <div class="toolbar">
               <button class="btn" id="saveDraftLocal">保存本地</button>
               <select id="aiMode" class="select">
