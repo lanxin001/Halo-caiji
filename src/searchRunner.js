@@ -90,7 +90,11 @@ async function runSearchTask(taskId) {
         continue;
       }
       try {
-        let article = await collectFromUrl(result.url, { userAgent: state.settings.collector.userAgent });
+        let article = await collectFromUrl(result.url, {
+          userAgent: state.settings.collector.userAgent,
+          autoAnalyze: state.settings.collector.autoAnalyze !== false,
+          autoTags: state.settings.collector.autoTags !== false,
+        });
         article.title = article.title || result.title;
         article.summary = article.summary || truncate(result.snippet, 220);
         if (!passesFilters(article, task)) {

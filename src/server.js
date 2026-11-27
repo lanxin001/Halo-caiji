@@ -252,6 +252,8 @@ app.post('/api/collect', async (req, res) => {
     const options = {
       userAgent: state.settings.collector.userAgent,
       limit: limit || state.settings.collector.rssLimit,
+      autoAnalyze: state.settings.collector.autoAnalyze !== false,
+      autoTags: state.settings.collector.autoTags !== false,
     };
     let articles = [];
     if (type === 'rss') {
@@ -261,13 +263,20 @@ app.post('/api/collect', async (req, res) => {
     } else if (type === 'url') {
       articles = [await collectFromUrl(value, options)];
     } else if (type === 'file') {
-      articles = [await collectFromFile(file)];
+      articles = [await collectFromFile({ ...file, autoAnalyze: options.autoAnalyze, autoTags: options.autoTags })];
     } else if (type === 'manual') {
+      const raw = String(value || '');
       articles = [{
-        title: String(value || '').split('\n')[0].replace(/^#\s*/, '').slice(0, 120) || '手动创建文章',
-        content: String(value || ''),
-        summary: truncate(String(value || ''), 220),
+        title: raw.split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^#{1,6}\s*/, '').slice(0, 120) || '手动创建文章',
+        content: raw,
+        summary: truncate(raw, 220),
+        tags: [],
       }];
+      if (options.autoAnalyze) {
+        const { analyzeArticle } = require('./analyze');
+        articles = articles.map((a) => analyzeArticle(a, ''));
+        if (!options.autoTags) articles = articles.map((a) => ({ ...a, tags: [] }));
+      }
     } else {
       throw new Error('不支持的采集类型');
     }

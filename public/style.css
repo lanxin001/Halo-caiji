@@ -155,6 +155,7 @@ textarea { resize: vertical; }
 .notice {
   margin-top: 16px; padding: 12px 14px; border-radius: 9px;
   background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 13px;
+  white-space: pre-wrap; line-height: 1.7;
 }
 .notice.error { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
 

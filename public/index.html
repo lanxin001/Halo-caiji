@@ -102,6 +102,15 @@
               <label class="check"><input type="checkbox" id="uploadImages"><span>发布前自动转存外链图片到 Halo 附件库</span></label>
             </div>
           </div>
+          <div class="grid two tight">
+            <div class="form-row inline-check">
+              <label class="check"><input type="checkbox" id="autoAnalyze"><span>采集时自动识别并清洗标题与正文</span></label>
+            </div>
+            <div class="form-row inline-check">
+              <label class="check"><input type="checkbox" id="autoTags"><span>采集时自动生成标签</span></label>
+            </div>
+          </div>
+          <p class="hint">自动识别：去掉重复标题、日期作者行，从页面关键词和正文主题中提取标签。关闭后采集保留原始内容。</p>
           <div class="btn-row"><button class="btn primary" id="saveCollector">保存采集设置</button></div>
         </div>
       </div>

@@ -2,6 +2,7 @@ const cheerio = require('cheerio');
 const Parser = require('rss-parser');
 const mammoth = require('mammoth');
 const { fetchWithTimeout, htmlToMarkdown, stripHtml, truncate, toISO, safeError } = require('./utils');
+const { analyzeArticle } = require('./analyze');
 
 const NOISE_SELECTORS = [
   'script', 'style', 'noscript', 'iframe', 'form', 'button', 'nav', 'footer', 'aside',
@@ -41,7 +42,7 @@ function textLength($, element) {
   return $(element).text().replace(/\s+/g, '').length;
 }
 
-function extractArticle(html, { kind = 'auto', url = '' } = {}) {
+function extractArticle(html, { kind = 'auto', url = '', autoAnalyze = true, autoTags = true } = {}) {
   const $ = cheerio.load(html);
   const jsonLd = parseJsonLd($);
   const articleLd = jsonLd.find((item) => /article|blogposting|newsarticle/i.test(item?.['@type'] || '')) || {};
@@ -106,7 +107,7 @@ function extractArticle(html, { kind = 'auto', url = '' } = {}) {
   const summary = stripHtml(articleLd.description || metaContent($, ['description', 'og:description']))
     || truncate(content, 160);
 
-  return {
+  const article = {
     title: String(title).replace(/\s+/g, ' ').trim(),
     content,
     summary: truncate(summary, 220),
@@ -115,10 +116,21 @@ function extractArticle(html, { kind = 'auto', url = '' } = {}) {
     sourceUrl: url,
     publishedAt,
     rawType: 'MARKDOWN',
+    rawHtml: html,
   };
+  return applyAnalysis(article, { autoAnalyze: options.autoAnalyze !== false, autoTags: options.autoTags !== false });
 }
 
-async function collectFromUrl(inputUrl, { kind = 'auto', userAgent = '' } = {}) {
+// 统一应用智能识别，可通过 options.autoAnalyze / autoTags 关闭。
+function applyAnalysis(article, { autoAnalyze = true, autoTags = true } = {}) {
+  if (!autoAnalyze) return article;
+  const analyzed = analyzeArticle(article, article.rawHtml || '');
+  delete analyzed.rawHtml;
+  if (!autoTags) analyzed.tags = Array.isArray(article.tags) ? article.tags : [];
+  return analyzed;
+}
+
+async function collectFromUrl(inputUrl, { kind = 'auto', userAgent = '', autoAnalyze = true, autoTags = true } = {}) {
   const url = String(inputUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) throw new Error('请输入以 http:// 或 https:// 开头的网址');
   const headers = { 'User-Agent': userAgent || 'Mozilla/5.0', Accept: 'text/html,application/xhtml+xml' };
@@ -127,10 +139,10 @@ async function collectFromUrl(inputUrl, { kind = 'auto', userAgent = '' } = {}) 
   if (!response.ok) throw new Error(`网页请求失败: HTTP ${response.status}`);
   const html = await response.text();
   if (!html || html.length < 100) throw new Error('网页内容为空');
-  return extractArticle(html, { kind, url: response.url || url });
+  return extractArticle(html, { kind, url: response.url || url, autoAnalyze, autoTags });
 }
 
-async function collectFromRss(inputUrl, { limit = 10, userAgent = '' } = {}) {
+async function collectFromRss(inputUrl, { limit = 10, userAgent = '', autoAnalyze = true, autoTags = true } = {}) {
   const url = String(inputUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) throw new Error('请输入以 http:// 或 https:// 开头的 RSS 地址');
   const parser = new Parser({
@@ -147,12 +159,12 @@ async function collectFromRss(inputUrl, { limit = 10, userAgent = '' } = {}) {
       const html = item.contentEncoded || item['content:encoded'] || item.content || '';
       let article;
       if (html && stripHtml(html).length > 120) {
-        article = extractArticle(`<html><head><meta property="og:title" content="${String(item.title || '').replace(/"/g, '&quot;')}"></head><body>${html}</body></html>`, { kind: 'auto', url: sourceUrl });
+        article = extractArticle(`<html><head><meta property="og:title" content="${String(item.title || '').replace(/"/g, '&quot;')}"></head><body>${html}</body></html>`, { kind: 'auto', url: sourceUrl, autoAnalyze, autoTags });
         article.summary = truncate(stripHtml(item.contentSnippet || item.summary || article.summary), 220);
         article.author = item.creator || item.author || article.author;
         article.publishedAt = toISO(item.isoDate || item.pubDate) || article.publishedAt;
       } else if (sourceUrl) {
-        article = await collectFromUrl(sourceUrl, { kind: 'auto', userAgent });
+        article = await collectFromUrl(sourceUrl, { kind: 'auto', userAgent, autoAnalyze, autoTags });
       } else {
         continue;
       }
@@ -176,7 +188,7 @@ async function collectFromRss(inputUrl, { limit = 10, userAgent = '' } = {}) {
   return results;
 }
 
-async function collectFromFile({ name = '', text = '', base64 = '' }) {
+async function collectFromFile({ name = '', text = '', base64 = '', autoAnalyze = true, autoTags = true }) {
   const filename = String(name || 'import.txt');
   let content = String(text || '');
   if (!content && base64) {
@@ -192,7 +204,7 @@ async function collectFromFile({ name = '', text = '', base64 = '' }) {
   if (!content.trim()) throw new Error('文件内容为空');
   const firstLine = content.split('\n').map((line) => line.trim()).find(Boolean) || '';
   const title = firstLine.replace(/^#{1,6}\s*/, '').slice(0, 120) || filename.replace(/\.[^.]+$/, '');
-  return {
+  return applyAnalysis({
     title,
     content: content.trim(),
     summary: truncate(content.replace(/^#{1,6}\s*/gm, ''), 220),
@@ -201,7 +213,7 @@ async function collectFromFile({ name = '', text = '', base64 = '' }) {
     sourceUrl: '',
     publishedAt: undefined,
     rawType: 'MARKDOWN',
-  };
+  }, { autoAnalyze, autoTags });
 }
 
 module.exports = { collectFromUrl, collectFromRss, collectFromFile, extractArticle };

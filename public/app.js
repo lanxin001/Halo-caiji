@@ -62,6 +62,8 @@ async function loadSettings() {
   $('#userAgent').value = settings.collector.userAgent || '';
   $('#rssLimit').value = settings.collector.rssLimit || 10;
   $('#uploadImages').checked = Boolean(settings.collector.uploadImages);
+  $('#autoAnalyze').checked = settings.collector.autoAnalyze !== false;
+  $('#autoTags').checked = settings.collector.autoTags !== false;
   $('#searchProvider').value = settings.search.provider || 'tavily';
   $('#searchApiKey').value = '';
   $('#searchApiKey').placeholder = settings.search.hasKey ? '已配置，留空保持不变' : '请填写 API Key';
@@ -91,6 +93,8 @@ async function saveConfig(section) {
       userAgent: $('#userAgent').value.trim(),
       rssLimit: Number($('#rssLimit').value) || 10,
       uploadImages: $('#uploadImages').checked,
+      autoAnalyze: $('#autoAnalyze').checked,
+      autoTags: $('#autoTags').checked,
     };
   } else {
     payload.settings.search = {
@@ -297,9 +301,15 @@ async function doCollect() {
     const data = await api('/api/collect', { method: 'POST', body });
     const box = $('#collectResult');
     box.classList.remove('hidden', 'error');
-    box.textContent = data.drafts.length
-      ? `采集完成，新增 ${data.drafts.length} 篇草稿（重复内容已跳过）。`
-      : '采集完成，但内容全部重复或为空，未新增草稿。';
+    if (data.drafts.length) {
+      const lines = data.drafts.slice(0, 5).map((d) => {
+        const tags = (d.tags || []).length ? ` [标签：${d.tags.join('、')}]` : '';
+        return `• ${d.title}${tags}`;
+      });
+      box.textContent = `采集完成，新增 ${data.drafts.length} 篇草稿（重复内容已跳过）：\n${lines.join('\n')}`;
+    } else {
+      box.textContent = '采集完成，但内容全部重复或为空，未新增草稿。';
+    }
     if (data.drafts.length) {
       await loadDrafts();
       toast(`已采集 ${data.drafts.length} 篇文章`, 'success');
