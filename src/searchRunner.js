@@ -1,4 +1,5 @@
 const store = require('./store');
+const users = require('./users');
 const { searchWeb } = require('./search');
 const { collectFromUrl } = require('./collector');
 const { processArticle } = require('./ai');
@@ -13,10 +14,11 @@ function normalizeTitle(value = '') {
   return String(value).replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
 }
 
-function isDuplicate(state, article) {
-  if (article.sourceUrl && state.drafts.some((draft) => draft.sourceUrl === article.sourceUrl)) return true;
+function isDuplicate(state, article, ownerId = null) {
+  const owned = state.drafts.filter((draft) => !ownerId || draft.ownerId === ownerId);
+  if (article.sourceUrl && owned.some((draft) => draft.sourceUrl === article.sourceUrl)) return true;
   const title = normalizeTitle(article.title);
-  return Boolean(title && state.drafts.some((draft) => normalizeTitle(draft.title) === title));
+  return Boolean(title && owned.some((draft) => normalizeTitle(draft.title) === title));
 }
 
 function passesFilters(article, task) {
@@ -43,6 +45,7 @@ function makeDraft(article, task, rank) {
     author: article.author || '',
     sourceUrl: article.sourceUrl || '',
     sourceType: 'search',
+    ownerId: task.ownerId || null,
     searchTaskId: task.id,
     searchTaskName: task.name || '',
     searchRank: rank,
@@ -64,6 +67,7 @@ async function runSearchTask(taskId) {
   const state = store.load();
   const task = state.searchTasks.find((item) => item.id === taskId);
   if (!task) throw new Error('检索任务不存在');
+  const settings = users.getSettings(task.ownerId);
 
   const run = {
     id: newId(),
@@ -80,20 +84,20 @@ async function runSearchTask(taskId) {
   store.update((s) => s.searchRuns.unshift(run));
 
   try {
-    const results = await searchWeb(task, state.settings.search);
+    const results = await searchWeb(task, settings.search);
     run.found = results.length;
     for (let index = 0; index < results.length; index += 1) {
       const result = results[index];
       const current = store.load();
-      if (isDuplicate(current, { title: result.title, sourceUrl: result.url })) {
+      if (isDuplicate(current, { title: result.title, sourceUrl: result.url }, task.ownerId)) {
         run.skipped += 1;
         continue;
       }
       try {
         let article = await collectFromUrl(result.url, {
-          userAgent: state.settings.collector.userAgent,
-          autoAnalyze: state.settings.collector.autoAnalyze !== false,
-          autoTags: state.settings.collector.autoTags !== false,
+          userAgent: settings.collector.userAgent,
+          autoAnalyze: settings.collector.autoAnalyze !== false,
+          autoTags: settings.collector.autoTags !== false,
         });
         article.title = article.title || result.title;
         article.summary = article.summary || truncate(result.snippet, 220);
@@ -102,7 +106,7 @@ async function runSearchTask(taskId) {
           continue;
         }
 
-        const aiSettings = state.settings.ai;
+        const aiSettings = settings.ai;
         if (task.aiEnabled && aiSettings.enabled && aiSettings.apiKey) {
           const outcome = await processArticle(article, task.aiMode || 'all', aiSettings, task.aiPrompt || '');
           article = outcome.article;
@@ -139,6 +143,7 @@ async function runSearchTask(taskId) {
       run.status === 'failed' ? 'error' : 'info',
       run.status === 'failed' ? '自动检索失败' : '自动检索完成',
       `${task.name || taskId}：${run.error || `找到 ${run.found}，新增 ${run.collected}，跳过 ${run.skipped}`}`,
+      task.ownerId,
     );
   }
   return run;

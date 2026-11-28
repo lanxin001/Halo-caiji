@@ -8,7 +8,7 @@ const NOISE_SELECTORS = [
   'script', 'style', 'noscript', 'iframe', 'form', 'button', 'nav', 'footer', 'aside',
   '.advertisement', '.adsbygoogle', '.ad', '.share', '.social-share', '.related', '.comments',
   '.comment-list', '.breadcrumb', '.pagination', '.sidebar', '.menu', '.header', '.footer',
-  '[aria-hidden="true"]',
+  '.date', '.tag', '.tags', '.nextlog', '#pagenavi', '[aria-hidden="true"]',
 ];
 
 function metaContent($, keys) {
@@ -51,12 +51,6 @@ function extractArticle(html, { kind = 'auto', url = '', autoAnalyze = true, aut
     ? authorLd.map((a) => a?.name).filter(Boolean).join('、')
     : authorLd?.name || '';
 
-  const title = metaContent($, ['og:title', 'twitter:title'])
-    || articleLd.headline
-    || $('h1').first().text().trim()
-    || $('title').text().trim()
-    || '未命名文章';
-
   const cover = metaContent($, ['og:image', 'twitter:image', 'twitter:image:src'])
     || (Array.isArray(articleLd.image) ? articleLd.image[0] : articleLd.image)
     || '';
@@ -69,12 +63,15 @@ function extractArticle(html, { kind = 'auto', url = '', autoAnalyze = true, aut
 
   const author = metaContent($, ['author', 'article:author'])
     || authorName
+    || $('p.date a[href*="/author/"]').first().text().trim()
+    || $('.author').first().text().trim()
     || '';
 
   const selectors = kind === 'wechat'
     ? ['#js_content', '.rich_media_content', 'article', 'main', 'body']
-    : ['article', '[itemprop="articleBody"]', '.entry-content', '.post-content', '.article-content',
-      '.rich_media_content', '#js_content', '.content', 'main', 'body'];
+    : ['article', '[itemprop="articleBody"]', '#contentleft', '.entry-content', '.post-content',
+      '.article-content', '.rich_media_content', '#js_content', '.post', '.entry', '.log',
+      '.content', 'main', 'body'];
 
   let container = null;
   for (const selector of selectors) {
@@ -85,6 +82,15 @@ function extractArticle(html, { kind = 'auto', url = '', autoAnalyze = true, aut
     }
   }
   if (!container) container = $('body').first();
+
+  // 站点标题常为“文章标题 - 站点名”，优先使用正文容器内的 h1/h2 作为文章标题。
+  const title = metaContent($, ['og:title', 'twitter:title'])
+    || articleLd.headline
+    || container.find('h1, h2').first().text().trim()
+    || container.find('.post-title, .entry-title, .article-title').first().text().trim()
+    || $('h1').first().text().trim()
+    || $('title').text().trim()
+    || '未命名文章';
 
   const clone = cheerio.load($.html(container));
   clone('*').each((_i, el) => {
@@ -118,7 +124,7 @@ function extractArticle(html, { kind = 'auto', url = '', autoAnalyze = true, aut
     rawType: 'MARKDOWN',
     rawHtml: html,
   };
-  return applyAnalysis(article, { autoAnalyze: options.autoAnalyze !== false, autoTags: options.autoTags !== false });
+  return applyAnalysis(article, { autoAnalyze: autoAnalyze !== false, autoTags: autoTags !== false });
 }
 
 // 统一应用智能识别，可通过 options.autoAnalyze / autoTags 关闭。

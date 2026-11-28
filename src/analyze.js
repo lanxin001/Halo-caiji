@@ -103,7 +103,9 @@ function cleanContent(content = '', title = '') {
 }
 
 function addTag(map, raw) {
-  const tag = decodeEntities(String(raw || '')).trim().replace(/^#/, '');
+  let tag = decodeEntities(String(raw || '')).trim().replace(/^#/, '');
+  // 去掉“标签：PE”这类前缀，避免把表单标签文字当成标签
+  tag = tag.replace(/^(标签|分类|作者|来源|发布时间)[：:]\s*/, '').trim();
   if (!tag || tag.length < 2 || tag.length > 20) return;
   if (STOP_WORDS.has(tag.toLowerCase())) return;
   if (/^\d+$/.test(tag)) return;
@@ -145,8 +147,9 @@ function extractChineseKeywords(text = '') {
     .map(([word]) => word);
 }
 
-function extractTags({ metaKeywords = '', htmlTags = [], ldKeywords = '', title = '', content = '' } = {}) {
+function extractTags({ metaKeywords = '', htmlTags = [], ldKeywords = '', title = '', content = '', author = '' } = {}) {
   const map = new Map();
+  const titleText = String(title || '');
 
   // 1) 显式关键词：meta keywords / article:tag / JSON-LD keywords
   String(metaKeywords || '')
@@ -159,11 +162,21 @@ function extractTags({ metaKeywords = '', htmlTags = [], ldKeywords = '', title 
     addTag(map, tag);
   }
 
+  // 标题中的明确词组（如 USBOS、U盘启动盘、制作工具）优先作为标签
+  for (const phrase of titleText.match(/[A-Za-z][A-Za-z0-9+.#-]{1,}|[A-Za-z0-9]*[\u4e00-\u9fa5]{2,8}/g) || []) {
+    addTag(map, phrase);
+  }
+
   // 2) 技术词库命中（标题权重更高）
-  const titleText = String(title || '');
-  const bodyText = String(content || '');
+  // 去掉 URL（否则 .html 链接会被误判为 HTML 技术词）
+  const bodyText = String(content || '')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\([^)]*\)/g, ' ');
   for (const term of TECH_TERMS) {
-    const re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig');
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = /^[a-z0-9.+#]+$/i.test(term)
+      ? new RegExp(`\\b${escaped}\\b`, 'ig')
+      : new RegExp(escaped, 'ig');
     const titleHits = (titleText.match(re) || []).length;
     const bodyHits = (bodyText.match(re) || []).length;
     // 标题命中即可作为标签；正文需出现足够多次才认定为核心主题，避免 "AI/API/HTML" 这类误判。
@@ -183,8 +196,10 @@ function extractTags({ metaKeywords = '', htmlTags = [], ldKeywords = '', title 
 
   // 去重（忽略大小写），限制数量，避免包含关系（如 "Windows" 和 "Windows 11" 都保留其实也 OK）
   const seen = new Set();
+  const authorKey = String(author || '').trim().toLowerCase();
   return tags.filter((tag) => {
     const key = tag.toLowerCase();
+    if (authorKey && key === authorKey) return false; // 站点的作者名不作为文章标签
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -210,7 +225,7 @@ function analyzeArticle(article = {}, html = '') {
       const $ = cheerio.load(html);
       metaKeywords = $('meta[name="keywords"]').attr('content') || '';
       htmlTags.push(...$('meta[property="article:tag"]').map((_i, el) => $(el).attr('content')).get());
-      $('a[rel="tag"], .tag, .tags a, .post-tags a, .entry-tags a').each((_i, el) => {
+      $('a[rel="tag"], .tag a, .tags a, .post-tags a, .entry-tags a').each((_i, el) => {
         const text = $(el).text().trim();
         if (text) htmlTags.push(text);
       });
@@ -233,6 +248,7 @@ function analyzeArticle(article = {}, html = '') {
     ldKeywords,
     title: result.title,
     content: result.content,
+    author: result.author,
   });
   // 保留采集源已有的标签（如检索任务默认标签），并把识别结果追加进去
   const existing = Array.isArray(article.tags) ? article.tags : [];

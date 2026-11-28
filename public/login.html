@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>登录 · Halo 内容采集发布助手</title>
+<style>
+  :root {
+    --bg: #f5f7fb; --surface: #ffffff; --border: #e2e8f0;
+    --text: #1e293b; --muted: #64748b; --primary: #2563eb; --danger: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .box {
+    width: 100%; max-width: 400px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 16px; padding: 36px 32px;
+    box-shadow: 0 1px 3px rgba(15,23,42,.06), 0 8px 24px rgba(15,23,42,.05);
+  }
+  .mark {
+    width: 48px; height: 48px; border-radius: 12px; background: var(--primary);
+    color: #fff; font-size: 22px; font-weight: 700; display: flex;
+    align-items: center; justify-content: center; margin: 0 auto 16px;
+  }
+  h1 { font-size: 19px; text-align: center; margin: 0 0 6px; }
+  .sub { text-align: center; color: var(--muted); font-size: 13px; margin: 0 0 28px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+  input {
+    width: 100%; padding: 11px 13px; border: 1px solid var(--border);
+    border-radius: 9px; font-size: 14px; margin-bottom: 18px; outline: none;
+  }
+  input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+  button {
+    width: 100%; padding: 12px; border: 0; border-radius: 9px; background: var(--primary);
+    color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: not-allowed; }
+  .err { color: var(--danger); font-size: 13px; min-height: 20px; text-align: center; margin-top: 4px; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="mark">H</div>
+    <h1>Halo 内容采集发布助手</h1>
+    <p class="sub">请登录后继续</p>
+    <form id="form">
+      <label for="username">用户名</label>
+      <input id="username" name="username" type="text" autocomplete="username" value="" required autofocus>
+      <label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <div class="err" id="err"></div>
+      <button type="submit" id="submit">登录</button>
+    </form>
+  </div>
+  <script>
+    const form = document.getElementById('form');
+    const err = document.getElementById('err');
+    const submit = document.getElementById('submit');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      submit.disabled = true;
+      submit.textContent = '登录中...';
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            password: document.getElementById('password').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          location.href = '/';
+        } else {
+          err.textContent = data.error || '登录失败，请重试';
+        }
+      } catch (_) {
+        err.textContent = '网络异常，请检查服务是否运行';
+      } finally {
+        submit.disabled = false;
+        submit.textContent = '登录';
+      }
+    });
+  </script>
+</body>
+</html>

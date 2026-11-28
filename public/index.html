@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
   <title>Halo 内容采集发布助手</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -18,15 +19,19 @@
     <div class="status-wrap">
       <span id="statusDot" class="status-dot"></span>
       <span id="statusText">正在检查配置...</span>
+      <span id="currentUserLabel" class="user-label"></span>
+      <button class="btn small ghost" id="logoutBtn" title="退出登录">退出登录</button>
     </div>
   </header>
 
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="config">配置</button>
     <button class="tab" data-tab="collect">采集</button>
+    <button class="tab" data-tab="photos">图片相册</button>
     <button class="tab" data-tab="search">自动检索 <span id="searchTaskCount" class="badge">0</span></button>
     <button class="tab" data-tab="drafts">草稿箱 <span id="draftCount" class="badge">0</span></button>
     <button class="tab" data-tab="jobs">发布队列 <span id="jobCount" class="badge">0</span></button>
+    <button class="tab hidden" data-tab="users" id="tab-users">用户管理 <span id="userCount" class="badge">0</span></button>
     <button class="tab" data-tab="logs">日志</button>
   </nav>
 
@@ -36,8 +41,8 @@
       <div class="grid two">
         <div class="card">
           <div class="card-head">
-            <h2>Halo 站点</h2>
-            <span class="hint">Halo 2.x · Bearer Token</span>
+            <h2>我的发布站点</h2>
+            <span class="hint">Halo 2.x · 仅当前用户生效</span>
           </div>
           <div class="form-row">
             <label>站点地址</label>
@@ -101,6 +106,9 @@
             <div class="form-row inline-check">
               <label class="check"><input type="checkbox" id="uploadImages"><span>发布前自动转存外链图片到 Halo 附件库</span></label>
             </div>
+            <div class="form-row inline-check">
+              <label class="check"><input type="checkbox" id="imageAttribution"><span>转存时保留原图水印，并为图片添加来源署名</span></label>
+            </div>
           </div>
           <div class="grid two tight">
             <div class="form-row inline-check">
@@ -110,8 +118,18 @@
               <label class="check"><input type="checkbox" id="autoTags"><span>采集时自动生成标签</span></label>
             </div>
           </div>
-          <p class="hint">自动识别：去掉重复标题、日期作者行，从页面关键词和正文主题中提取标签。关闭后采集保留原始内容。</p>
+          <p class="hint">自动识别：去掉重复标题、日期作者行，从页面关键词和正文主题中提取标签。关闭后采集保留原始内容。图片转存只更换托管地址，不修改图片本身；开启署名后会在图片下方添加原文与原图链接，不会去除水印。</p>
           <div class="btn-row"><button class="btn primary" id="saveCollector">保存采集设置</button></div>
+        </div>
+
+        <div class="card full">
+          <div class="card-head"><h2>账号安全</h2><span class="hint">修改当前登录账号的密码</span></div>
+          <div class="grid three tight">
+            <div class="form-row"><label>当前密码</label><input id="pwdOld" type="password" autocomplete="current-password"></div>
+            <div class="form-row"><label>新密码</label><input id="pwdNew" type="password" autocomplete="new-password" placeholder="至少 6 位"></div>
+            <div class="form-row"><label>确认新密码</label><input id="pwdConfirm" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="btn-row"><button class="btn primary" id="changePasswordBtn">修改密码</button></div>
         </div>
       </div>
     </section>
@@ -126,6 +144,7 @@
           <button class="seg" data-type="wechat">公众号文章</button>
           <button class="seg" data-type="manual">手动输入</button>
           <button class="seg" data-type="file">本地文件</button>
+          <button class="seg" data-type="wordmianfei">Word模板</button>
         </div>
 
         <div class="collect-input" id="collectInput">
@@ -143,12 +162,239 @@
             <input id="fileInput" type="file" accept=".md,.markdown,.txt,.html,.htm,.docx">
             <small>文件内容只在本地处理后发送给 Halo，不经过第三方服务。</small>
           </div>
+          <div class="form-row hidden" data-source="wordmianfei">
+            <label>采集方式</label>
+            <select id="wmfMode" class="select">
+              <option value="category">按分类浏览</option>
+              <option value="search">站内搜索</option>
+              <option value="detail">单篇模板链接</option>
+            </select>
+            <small>分类浏览一次抓多个模板；站内搜索按关键词；单篇链接粘贴详情页地址。</small>
+          </div>
+          <div class="form-row hidden" data-source="wordmianfei">
+            <label>模板分类</label>
+            <select id="wmfCategory" class="select"></select>
+            <small>「按分类浏览」时使用；分类来自 wordmianfei.com。</small>
+          </div>
+          <div class="form-row hidden" data-source="wordmianfei" id="wmfValueRow">
+            <label id="wmfValueLabel">搜索关键词</label>
+            <input id="wmfValue" type="text" placeholder="输入关键词，或粘贴模板详情页地址">
+          </div>
+          <div class="form-row hidden" data-source="wordmianfei">
+            <label>采集数量</label>
+            <input id="wmfLimit" type="number" value="10" min="1" max="50">
+            <small>每篇模板的预览图与 docx 附件在草稿箱转存到 Halo。</small>
+          </div>
+          <div class="form-row hidden" data-source="wordmianfei">
+            <label class="checkline">
+              <input id="wmfDownloadLocal" type="checkbox" checked>
+              <span>采集后下载图片和 Word 文件到本地</span>
+            </label>
+            <small>保存到项目 data/downloads/wordmianfei/，可在草稿箱手动下载或打开文件夹。</small>
+          </div>
           <div class="btn-row">
             <button class="btn primary" id="doCollect">开始采集</button>
             <button class="btn" id="clearCollect">清空</button>
           </div>
         </div>
         <div id="collectResult" class="notice hidden"></div>
+      </div>
+    </section>
+
+    <!-- 图片相册 -->
+    <section class="page" id="page-photos">
+      <div class="card">
+        <div class="card-head"><h2>采集图片</h2><span class="hint">支持图片地址、网页提取、拾光壁纸、标题搜索、Pixabay 与天极图片六种来源</span></div>
+        <div class="segmented" id="photoModes">
+          <button class="seg active" data-mode="urls">图片地址</button>
+          <button class="seg" data-mode="page">网页提取</button>
+          <button class="seg" data-mode="timeline">拾光壁纸</button>
+          <button class="seg" data-mode="search">标题搜索</button>
+          <button class="seg" data-mode="pixabay">Pixabay</button>
+          <button class="seg" data-mode="yesky">天极图片</button>
+        </div>
+        <div class="form-row" id="photoUrlRow">
+          <label id="photoInputLabel">图片地址（每行一个）</label>
+          <textarea id="photoValue" rows="6" placeholder="https://example.com/a.jpg&#10;https://example.com/b.png"></textarea>
+          <small id="photoInputHint">图片会先下载到本地校验类型，再发布到 Halo 相册；不会修改图片内容或水印。</small>
+        </div>
+        <div class="form-row hidden" id="photoTimelineRow">
+          <label>拾光壁纸采集参数（gallery.timeline.ink）</label>
+          <div class="grid two tight">
+            <div class="form-row"><label>排序</label><select id="photoOrder"><option value="date">最新</option><option value="random">随缘</option></select></div>
+            <div class="form-row"><label>图源分类 catehow</label><input id="photoCatehow" type="text" placeholder="留空=全部，如 photography / general"></div>
+            <div class="form-row"><label>内容分类 catewhat</label><input id="photoCatewhat" type="text" placeholder="留空=全部，如 landscape / character"></div>
+            <div class="form-row"><label>设备 ID（可选）</label><input id="photoDeviceId" type="text" placeholder="留空自动生成 32 位十六进制"></div>
+          </div>
+          <small>接口解密图片直链后加入待发布列表，再走下方「发布到相册」。拾光聚合第三方图源，版权归原作者，发布时请保留来源信息。</small>
+        </div>
+        <div class="form-row hidden" id="photoSearchRow">
+          <label>标题搜索参数</label>
+          <div class="grid two tight">
+            <div class="form-row">
+              <label>图片引擎</label>
+              <select id="photoEngine">
+                <option value="360">360 图片（免 Key，推荐）</option>
+                <option value="bing">Bing 图片（免 Key）</option>
+                <option value="web">网页图片（需搜索 API）</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>尺寸过滤</label>
+              <select id="photoSize">
+                <option value="all">不限</option>
+                <option value="large">大图</option>
+                <option value="wall">壁纸尺寸</option>
+              </select>
+            </div>
+            <div class="form-row"><label>排除站点（逗号分隔，可选）</label><input id="photoExcludeSites" type="text" placeholder="如 1688.com,taobao.com"></div>
+            <div class="form-row" style="justify-content:flex-end">
+              <label class="check"><input type="checkbox" id="photoSafeSearch" checked><span>开启安全搜索</span></label>
+            </div>
+            <div class="form-row" style="justify-content:flex-end">
+              <label class="check"><input type="checkbox" id="photoVerify" checked><span>校验图片可下载</span></label>
+            </div>
+          </div>
+          <small>按标题/关键词搜索图片并按数量上限收集；会自动跳过电商与素材站缩略图，并保留来源页面便于署名。</small>
+        </div>
+        <div class="form-row hidden" id="photoPixabayRow">
+          <label>Pixabay（pixabay.com，官方 API）</label>
+          <div class="grid two tight">
+            <div class="form-row">
+              <label>分类</label>
+              <select id="photoCategory">
+                <option value="">全部分类</option>
+                <option value="backgrounds">背景 Backgrounds</option>
+                <option value="nature">自然 Nature</option>
+                <option value="places">地点 Places</option>
+                <option value="travel">旅行 Travel</option>
+                <option value="animals">动物 Animals</option>
+                <option value="food">食物 Food</option>
+                <option value="sports">运动 Sports</option>
+                <option value="buildings">建筑 Buildings</option>
+                <option value="business">商务 Business</option>
+                <option value="computer">电脑 Computer</option>
+                <option value="industry">工业 Industry</option>
+                <option value="transportation">交通 Transportation</option>
+                <option value="people">人物 People</option>
+                <option value="fashion">时尚 Fashion</option>
+                <option value="feelings">情感 Feelings</option>
+                <option value="health">健康 Health</option>
+                <option value="education">教育 Education</option>
+                <option value="science">科学 Science</option>
+                <option value="music">音乐 Music</option>
+                <option value="religion">宗教 Religion</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>排序</label>
+              <select id="photoPixabayOrder">
+                <option value="popular">热门</option>
+                <option value="latest">最新</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>方向</label>
+              <select id="photoOrientation">
+                <option value="all">不限</option>
+                <option value="horizontal">横图</option>
+                <option value="vertical">竖图</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>尺寸过滤</label>
+              <select id="photoPixabaySize">
+                <option value="all">不限</option>
+                <option value="large">宽 ≥1200px</option>
+                <option value="wall">宽 ≥1920px</option>
+              </select>
+            </div>
+            <div class="form-row" style="grid-column:1 / -1">
+              <label>Pixabay API Key</label>
+              <div style="display:flex;gap:8px">
+                <input id="photoPixabayKey" type="password" placeholder="到 pixabay.com/api/docs 免费注册获取" autocomplete="off" style="flex:1">
+                <button class="btn" id="savePixabayKey" type="button">保存 Key</button>
+              </div>
+            </div>
+          </div>
+          <small>官方接口需要免费 API Key（每分钟 100 次）。上方搜索标签留空时按分类浏览；图片来自 Pixabay CDN，按其内容许可使用，发布时会自动带上作者与来源页面。</small>
+        </div>
+        <div class="form-row hidden" id="photoYeskyRow">
+          <label>天极图片（pic.yesky.com，免 Key）</label>
+          <div class="grid two tight">
+            <div class="form-row">
+              <label>采集方式</label>
+              <select id="yeskyMode">
+                <option value="category">按分类浏览</option>
+                <option value="tag">按标签浏览</option>
+                <option value="search">站内搜索</option>
+              </select>
+            </div>
+            <div class="form-row" id="yeskyCategoryRow">
+              <label>分类</label>
+              <select id="yeskyCategory">
+                <option value="风景">风景</option>
+                <option value="山水风景">山水风景</option>
+                <option value="草原风景">草原风景</option>
+                <option value="海边风景">海边风景</option>
+                <option value="日出图片">日出图片</option>
+                <option value="雪景图片">雪景图片</option>
+                <option value="沙漠图片">沙漠图片</option>
+                <option value="动漫风景">动漫风景</option>
+                <option value="美女">美女</option>
+                <option value="清纯">清纯</option>
+                <option value="动漫">动漫</option>
+                <option value="动漫美女">动漫美女</option>
+                <option value="动漫情侣">动漫情侣</option>
+                <option value="古装美女">古装美女</option>
+                <option value="校园美女">校园美女</option>
+                <option value="泳装美女">泳装美女</option>
+                <option value="比基尼">比基尼</option>
+                <option value="性感">性感</option>
+                <option value="吸睛美女">吸睛美女</option>
+                <option value="翘臀美女">翘臀美女</option>
+                <option value="丝袜美女">丝袜美女</option>
+                <option value="短裙美女">短裙美女</option>
+              </select>
+            </div>
+          </div>
+          <small>分类浏览无需输入；标签浏览走 /tags/，站内搜索走 /so/。列表缩略图会自动换成原图地址并校验可下载，发布时保留图集来源页面。</small>
+        </div>
+        <div class="grid two tight">
+          <div class="form-row"><label>最多采集张数</label><input id="photoLimit" type="number" min="1" max="60" value="30"></div>
+          <div class="form-row"><label>来源页面（可选）</label><input id="photoSourceUrl" type="text" placeholder="用于图片描述中的来源署名"></div>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" id="doPhotoCollect">采集图片</button>
+          <button class="btn" id="clearPhotoCollect">清空结果</button>
+        </div>
+        <div id="photoCollectResult" class="notice hidden"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>待发布图片 <span id="photoCount" class="badge">0</span></h2>
+          <div class="btn-row">
+            <button class="btn" id="photoSelectAll">全选</button>
+            <button class="btn" id="photoSelectNone">全不选</button>
+          </div>
+        </div>
+        <div class="table-wrap" id="photoList"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>发布到相册</h2><span class="hint">需要 Halo API Token 具备「图库管理」插件权限</span></div>
+        <div class="grid two tight">
+          <div class="form-row">
+            <label>相册分组</label>
+            <select id="photoGroup"><option value="">未分组</option></select>
+          </div>
+          <div class="form-row"><label>标签（逗号分隔）</label><input id="photoTags" type="text" placeholder="壁纸, 软件"></div>
+        </div>
+        <div class="form-row"><label>描述（可选，会追加到每张图片）</label><textarea id="photoDescription" rows="3" placeholder="例如：采集测试"></textarea></div>
+        <label class="check"><input type="checkbox" id="photoAddSource" checked><span>在描述中附加来源页面与原图地址（保留版权信息）</span></label>
+        <div class="btn-row"><button class="btn primary" id="doPhotoPublish">发布到相册</button></div>
+        <div id="photoPublishResult" class="notice hidden"></div>
       </div>
     </section>
 
@@ -251,8 +497,14 @@
       <div class="editor-layout">
         <aside class="card draft-list-card">
           <div class="card-head"><h2>草稿列表</h2><button class="btn small" id="newDraft">新建</button></div>
+          <div class="draft-select-bar">
+            <label><input type="checkbox" id="selectAllDrafts"> 全选</label>
+            <span id="selectedDraftCount" class="hint">已选 0 篇</span>
+            <button class="btn small primary" id="batchPublishNow">批量发布</button>
+          </div>
           <input id="draftSearch" class="search" type="text" placeholder="搜索标题">
           <div id="draftList" class="draft-list"></div>
+          <div id="batchResult" class="notice hidden"></div>
         </aside>
 
         <div class="card editor-card">
@@ -322,12 +574,19 @@
               </select>
               <button class="btn" id="doAi">AI 处理</button>
               <button class="btn" id="doUploadImages">图片转存</button>
+              <button class="btn" id="doUploadAttachments">附件转存</button>
+              <button class="btn" id="doDownloadLocal">下载到本地</button>
+              <button class="btn ghost" id="openLocalFolder">打开文件夹</button>
             </div>
             <div class="toolbar publish-toolbar">
+              <label class="publish-cat-label">分类
+                <select id="publishCategory" class="select" title="选择 Halo 分类，选择后立即应用到当前草稿"></select>
+              </label>
               <button class="btn" id="saveHalo">同步为 Halo 草稿</button>
               <button class="btn primary" id="publishNow">立即发布</button>
               <input id="scheduleTime" type="datetime-local" class="datetime">
               <button class="btn" id="scheduleOne">定时发布</button>
+              <span class="hint">发布时自动转存图片与附件，并移除来源信息</span>
             </div>
             <div class="toolbar">
               <button class="btn ghost" id="openBatch">批量定时发布</button>
@@ -344,6 +603,63 @@
       <div class="card">
         <div class="card-head"><h2>定时与批量发布队列</h2><button class="btn small" id="refreshJobs">刷新</button></div>
         <div id="jobList" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- 用户管理 -->
+    <section class="page" id="page-users">
+      <div class="card">
+        <div class="card-head">
+          <h2>用户列表</h2>
+          <div class="btn-row">
+            <button class="btn small" id="refreshUsers">刷新</button>
+            <button class="btn small primary" id="newUser">新建用户</button>
+          </div>
+        </div>
+        <div id="userList" class="table-wrap"></div>
+        <p class="hint">每位用户使用自己的 Halo 站点与 Token 发布，草稿、检索任务、队列和日志互不可见。</p>
+      </div>
+
+      <div class="card hidden" id="userEditor">
+        <div class="card-head"><h2 id="userEditorTitle">新建用户</h2><button class="btn small" id="closeUserEditor">收起</button></div>
+        <input type="hidden" id="userId">
+        <div class="grid two tight">
+          <div class="form-row">
+            <label>用户名（登录用）</label>
+            <input id="userFormUsername" type="text" placeholder="例如：editor01" autocomplete="off">
+            <small>2-32 位字母、数字、点、下划线或连字符，创建后不建议修改。</small>
+          </div>
+          <div class="form-row"><label>显示名称</label><input id="userFormDisplayName" type="text" placeholder="例如：编辑部"></div>
+          <div class="form-row">
+            <label>角色</label>
+            <select id="userFormRole"><option value="user">普通用户</option><option value="admin">管理员</option></select>
+          </div>
+          <div class="form-row">
+            <label>状态</label>
+            <select id="userFormStatus"><option value="active">启用</option><option value="disabled">停用</option></select>
+          </div>
+        </div>
+        <div class="grid two tight">
+          <div class="form-row">
+            <label>发布站点地址</label>
+            <input id="userFormSiteUrl" type="url" placeholder="https://blog.example.com">
+            <small>填写 Halo 博客根地址，不带 /admin。</small>
+          </div>
+          <div class="form-row">
+            <label>API Token</label>
+            <input id="userFormSiteToken" type="password" placeholder="新建时必填；编辑时留空保持不变" autocomplete="off">
+            <small>用户也可登录后自行在「配置 → 我的发布站点」填写。</small>
+          </div>
+        </div>
+        <div class="form-row" id="userPasswordRow">
+          <label>初始密码</label>
+          <input id="userFormPassword" type="password" placeholder="至少 6 位" autocomplete="new-password">
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" id="saveUserBtn">保存用户</button>
+          <button class="btn ghost" id="clearUserTokenBtn" type="button">清除该用户 Token</button>
+        </div>
+        <div id="userResult" class="notice hidden"></div>
       </div>
     </section>
 

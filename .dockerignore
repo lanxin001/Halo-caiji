@@ -1,9 +1,13 @@
 node_modules
 data/*
+!data/.gitkeep
 .git
 .gitignore
 *.log
+.tmp
 .DS_Store
 Dockerfile
 docker-compose.yml
 .dockerignore
+*.jpeg
+*.png

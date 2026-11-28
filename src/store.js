@@ -20,6 +20,7 @@ const DEFAULTS = {
     collector: {
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
       uploadImages: true,
+      imageAttribution: true,
       rssLimit: 10,
       autoAnalyze: true,
       autoTags: true,
@@ -33,6 +34,10 @@ const DEFAULTS = {
       language: 'zh-CN',
       maxResults: 10,
       timeRange: 'week',
+    },
+    pixabay: {
+      apiKey: '',
+      lang: 'zh',
     },
   },
   drafts: [],
@@ -96,7 +101,7 @@ function update(mutator) {
   return result === undefined ? current : result;
 }
 
-function addLog(level, message, detail = '') {
+function addLog(level, message, detail = '', ownerId = null) {
   update((s) => {
     s.logs.unshift({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -104,9 +109,10 @@ function addLog(level, message, detail = '') {
       level,
       message,
       detail: String(detail || '').slice(0, 600),
+      ownerId: ownerId || null,
     });
     s.logs = s.logs.slice(0, 200);
   });
 }
 
-module.exports = { load, save, update, addLog, STORE_PATH };
+module.exports = { DEFAULTS, load, save, update, addLog, STORE_PATH };

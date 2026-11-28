@@ -53,7 +53,7 @@ function start(publishFn, searchFn) {
                 const item = s.drafts.find((d) => d.id === job.draftId);
                 if (item) item.status = 'published';
               });
-              store.addLog('info', '定时任务发布成功', draft.title);
+              store.addLog('info', '定时任务发布成功', draft.title, draft.ownerId);
             } catch (err) {
               store.update((s) => {
                 const target = s.jobs.find((item) => item.id === job.id);
@@ -63,7 +63,7 @@ function start(publishFn, searchFn) {
                   target.finishedAt = new Date().toISOString();
                 }
               });
-              store.addLog('error', '定时任务发布失败', `${draft.title}：${safeError(err)}`);
+              store.addLog('error', '定时任务发布失败', `${draft.title}：${safeError(err)}`, draft.ownerId);
             }
           }
         } finally {

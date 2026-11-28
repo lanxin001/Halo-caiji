@@ -1,7 +1,11 @@
-const { fetchWithTimeout, markdownToHtml, slugify, safeError } = require('./utils');
+const { fetchWithTimeout, markdownToHtml, slugify, safeError, detectImageExt, detectOfficeFileType, MIME_BY_EXT } = require('./utils');
 
 const CONSOLE = '/apis/api.console.halo.run/v1alpha1';
 const CORE = '/apis/content.halo.run/v1alpha1';
+const PHOTO_CONSOLE = '/apis/console.api.photo.halo.run/v1alpha1';
+const PHOTO_PUBLIC = '/apis/api.photo.halo.run/v1alpha1';
+const PHOTO_CORE = '/apis/core.halo.run/v1alpha1/photos';
+const PHOTO_PERMISSION_HINT = '当前 API Token 没有「图库管理」插件权限，无法发布到相册。请在 Halo 控制台 → 个人设置 → API 密钥，为该 Token 授予图库管理（photo）相关权限后重试。';
 
 function isValidationError(err) {
   return /400|422|required|unknown field|unrecognized field|invalid/i.test(safeError(err));
@@ -62,14 +66,21 @@ class HaloClient {
   }
 
   async listTaxonomy() {
-    const [tagsResult, categoriesResult] = await Promise.allSettled([
-      this.request(`${CONSOLE}/tags?size=200&page=0`),
-      this.request(`${CONSOLE}/categories?size=200&page=0`),
-    ]);
-    return {
-      tags: tagsResult.status === 'fulfilled' ? tagsResult.value?.items || [] : [],
-      categories: categoriesResult.status === 'fulfilled' ? categoriesResult.value?.items || [] : [],
+    // 分类/标签核心接口在 content.halo.run 下，Console 路径部分 Token 无权限（403）。
+    const tagPaths = [`${CONSOLE}/tags?size=200&page=0`, '/apis/content.halo.run/v1alpha1/tags?size=200&page=0'];
+    const categoryPaths = [`${CONSOLE}/categories?size=200&page=0`, '/apis/content.halo.run/v1alpha1/categories?size=200&page=0'];
+    const firstOk = async (paths) => {
+      for (const path of paths) {
+        try {
+          return (await this.request(path))?.items || [];
+        } catch (_) {
+          // 尝试下一个路径
+        }
+      }
+      return [];
     };
+    const [tags, categories] = await Promise.all([firstOk(tagPaths), firstOk(categoryPaths)]);
+    return { tags, categories };
   }
 
   async resolveNames(inputs = [], kind = 'tags') {
@@ -246,30 +257,36 @@ class HaloClient {
       || '';
   }
 
-  async uploadImageFromUrl(imageUrl, userAgent = '') {
+  async uploadImageFromUrl(imageUrl, userAgent = '', options = {}) {
     if (!this.configured()) throw new Error('Halo 未配置，无法转存图片');
     const PERMISSION_HINT = '当前 API Token 没有附件/存储模块权限，无法转存图片。请在 Halo 控制台 → 个人设置 → API 密钥，为该 Token 授予附件读写（或管理员）权限后重试。';
-    try {
-      const created = await this.request(`${CONSOLE}/attachments/-/upload-from-url`, {
-        method: 'POST',
-        body: { url: imageUrl, policyName: await this.getDefaultPolicy() },
-      }, 30000);
-      const url = this.attachmentUrl(created);
-      if (url) return { ok: true, url, source: 'upload-from-url' };
-    } catch (err) {
-      // 权限不足时不再走后续尝试，直接给出可操作的提示。
-      if (err?.status === 403) throw new Error(PERMISSION_HINT);
-      // 其他错误回退到本地下载后再上传。
+    // 服务端 upload-from-url 不带浏览器 Referer，防盗链站点（如 wordmianfei）会 403，直接走本地下载。
+    if (!options.referer) {
+      try {
+        const created = await this.request(`${CONSOLE}/attachments/-/upload-from-url`, {
+          method: 'POST',
+          body: { url: imageUrl, policyName: await this.getDefaultPolicy() },
+        }, 30000);
+        const url = this.attachmentUrl(created);
+        if (url) return { ok: true, url, source: 'upload-from-url' };
+      } catch (err) {
+        // 权限不足时不再走后续尝试，直接给出可操作的提示。
+        if (err?.status === 403) throw new Error(PERMISSION_HINT);
+        // 其他错误回退到本地下载后再上传。
+      }
     }
 
     const headers = { 'User-Agent': userAgent || 'Mozilla/5.0' };
-    if (/mp\.weixin\.qq\.com|qq\.com/i.test(imageUrl)) headers.Referer = 'https://mp.weixin.qq.com/';
+    if (options.referer) headers.Referer = options.referer;
+    else if (/mp\.weixin\.qq\.com|qq\.com/i.test(imageUrl)) headers.Referer = 'https://mp.weixin.qq.com/';
     const response = await fetchWithTimeout(imageUrl, { headers }, 30000);
     if (!response.ok) throw new Error(`图片下载失败: HTTP ${response.status}`);
     const buffer = Buffer.from(await response.arrayBuffer());
     if (buffer.length > 12 * 1024 * 1024) throw new Error('图片超过 12MB，跳过转存');
-    const contentType = response.headers.get('content-type') || 'image/png';
-    const extension = (contentType.split('/')[1] || 'png').split(';')[0].replace('jpeg', 'jpg');
+    const headerType = response.headers.get('content-type') || 'image/png';
+    const detected = detectImageExt(buffer);
+    const extension = detected ? detected.slice(1) : (headerType.split('/')[1] || 'png').split(';')[0].replace('jpeg', 'jpg');
+    const contentType = detected ? MIME_BY_EXT[detected] || headerType : headerType;
     const filename = `采集图片-${Date.now().toString(36)}.${extension}`;
     const policyName = await this.getDefaultPolicy();
     const makeForm = (withPolicy) => {
@@ -302,6 +319,191 @@ class HaloClient {
       }
     }
     throw new Error(`图片上传失败: ${safeError(lastError)}`);
+  }
+
+  /**
+   * 从任意 URL 下载文件（含防盗链站点）并上传到 Halo 附件库。
+   * 用于 docx/zip 等非图片附件；返回 { ok, url, name, source }。
+   */
+  async uploadAttachmentFromUrl(fileUrl, options = {}) {
+    if (!this.configured()) throw new Error('Halo 未配置，无法上传附件');
+    const PERMISSION_HINT = '当前 API Token 没有附件/存储模块权限，无法上传附件。请在 Halo 控制台 → 个人设置 → API 密钥，为该 Token 授予附件读写（或管理员）权限后重试。';
+    const headers = {
+      'User-Agent': options.userAgent || 'Mozilla/5.0',
+      Accept: '*/*',
+    };
+    if (options.referer) headers.Referer = options.referer;
+    const response = await fetchWithTimeout(fileUrl, { headers, redirect: 'follow' }, 60000);
+    if (!response.ok) throw new Error(`附件下载失败: HTTP ${response.status}`);
+
+    let buffer = Buffer.from(await response.arrayBuffer());
+    if (!buffer.length) throw new Error('附件内容为空');
+    if (buffer.length > 50 * 1024 * 1024) throw new Error('附件超过 50MB，已跳过');
+
+    // 优先使用 content-disposition 中的 UTF-8 文件名（天极/wordmianfei 站点都已验证）
+    const disposition = response.headers.get('content-disposition') || '';
+    let filename = '';
+    const utf8Match = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    if (utf8Match) {
+      try { filename = decodeURIComponent(utf8Match[1]); } catch (_) { filename = utf8Match[1]; }
+    }
+    if (!filename) {
+      const plain = disposition.match(/filename\s*=\s*"([^"]+)"/i) || disposition.match(/filename\s*=\s*([^;]+)/i);
+      filename = plain ? plain[1].trim() : '';
+    }
+    filename = String(options.filename || filename || `附件-${Date.now().toString(36)}`)
+      .replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+    if (!/\.[a-z0-9]+$/i.test(filename)) {
+      const ext = String(options.extension || '').replace(/^\./, '');
+      if (ext) filename += `.${ext}`;
+    }
+
+    const headerType = (response.headers.get('content-type') || '').split(';')[0].trim();
+    let contentType = options.contentType || (/\.docx?$/i.test(filename)
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : (headerType || 'application/octet-stream'));
+
+    // 以文件头为准修正扩展名与 MIME：部分站点把老版 OLE2 .doc 误标为 .docx，
+    // Halo/Tika 会因「文件类型与扩展名不匹配」返回 415。
+    const detected = detectOfficeFileType(buffer);
+    if (detected) {
+      const base = filename.replace(/\.[a-z0-9]+$/i, '') || `附件-${Date.now().toString(36)}`;
+      filename = `${base}.${detected.ext}`;
+      contentType = detected.mime;
+    }
+
+    // 尝试 upload-from-url（Halo 服务端拉取）；防盗链站点会失败，随后回退到本地下载直传。
+    if (!options.referer) {
+      try {
+        const created = await this.request(`${CONSOLE}/attachments/-/upload-from-url`, {
+          method: 'POST',
+          body: { url: fileUrl, policyName: await this.getDefaultPolicy() },
+        }, 30000);
+        const url = this.attachmentUrl(created);
+        if (url) return { ok: true, url, name: created?.metadata?.name || '', source: 'upload-from-url' };
+      } catch (err) {
+        if (err?.status === 403) throw new Error(PERMISSION_HINT);
+        // 继续走本地直传
+      }
+    }
+
+    const policyName = await this.getDefaultPolicy();
+    const makeForm = (withPolicy) => {
+      const form = new FormData();
+      form.append('file', new Blob([buffer], { type: contentType }), filename);
+      if (withPolicy) {
+        form.append('policyName', policyName);
+        form.append('groupName', '');
+      }
+      return form;
+    };
+    const attempts = [
+      { path: `${CONSOLE}/attachments/upload`, form: makeForm(true) },
+      { path: '/apis/console.api.storage.halo.run/v1alpha1/attachments/-/upload', form: makeForm(false) },
+    ];
+    let lastError = null;
+    for (const attempt of attempts) {
+      try {
+        const created = await this.request(attempt.path, {
+          method: 'POST',
+          body: attempt.form,
+          headers: {},
+        }, 60000);
+        const url = this.attachmentUrl(created);
+        if (url) return { ok: true, url, name: created?.metadata?.name || '', source: 'upload' };
+      } catch (err) {
+        if (err?.status === 403) throw new Error(PERMISSION_HINT);
+        lastError = err;
+      }
+    }
+    throw new Error(`附件上传失败: ${safeError(lastError)}`);
+  }
+
+  // 相册分组：先试 Console API（带 Token），失败后退到匿名公共 API。
+  async listPhotoGroups() {
+    const paths = [`${PHOTO_CONSOLE}/photogroups`, `${PHOTO_PUBLIC}/photogroups`];
+    let lastError = null;
+    for (const path of paths) {
+      try {
+        const data = await this.request(path, {}, 15000);
+        return Array.isArray(data) ? data : data?.items || [];
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError || new Error('读取相册分组失败');
+  }
+
+  // 下载图片并以 multipart 上传到 plugin-photos，再补全标题/描述/标签。
+  async uploadPhotoFromUrl(imageUrl, options = {}) {
+    if (!this.configured()) throw new Error('Halo 未配置，无法发布到相册');
+    const headers = { 'User-Agent': options.userAgent || 'Mozilla/5.0', Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' };
+    if (/mp\.weixin\.qq\.com|qq\.com/i.test(imageUrl)) headers.Referer = 'https://mp.weixin.qq.com/';
+    const response = await fetchWithTimeout(imageUrl, { headers, redirect: 'follow' }, 40000);
+    if (!response.ok) throw new Error(`图片下载失败: HTTP ${response.status}`);
+    const headerType = response.headers.get('content-type') || '';
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const detected = detectImageExt(buffer);
+    if (!detected && !/^image\//i.test(headerType)) throw new Error('下载的内容不是图片');
+    if (buffer.length > 50 * 1024 * 1024) throw new Error('图片超过 50MB，已跳过');
+    const extension = detected ? detected.slice(1) : (headerType.split('/')[1] || 'png').split(';')[0].replace('jpeg', 'jpg');
+    const contentType = detected ? MIME_BY_EXT[detected] || headerType : (headerType || 'image/png');
+    const filename = `${String(options.displayName || '相册图片').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || 'photo'}.${extension}`;
+
+    const groupCandidates = [];
+    if (options.group && typeof options.group === 'object') {
+      if (options.group.displayName) groupCandidates.push(String(options.group.displayName));
+      if (options.group.name && !groupCandidates.includes(String(options.group.name))) groupCandidates.push(String(options.group.name));
+    } else if (options.group) {
+      groupCandidates.push(String(options.group));
+    }
+    if (!groupCandidates.length) groupCandidates.push('');
+
+    let created = null;
+    let lastError = null;
+    for (const group of groupCandidates) {
+      const form = new FormData();
+      form.append('file', new Blob([buffer], { type: contentType }), filename);
+      if (group) form.append('group', group);
+      try {
+        created = await this.request(`${PHOTO_CONSOLE}/photos/upload`, {
+          method: 'POST',
+          body: form,
+          headers: {},
+        }, 60000);
+        break;
+      } catch (err) {
+        if (err?.status === 403) throw new Error(PHOTO_PERMISSION_HINT);
+        lastError = err;
+      }
+    }
+    if (!created) throw new Error(`相册上传失败: ${safeError(lastError)}`);
+
+    let photo = created;
+    const name = created?.metadata?.name;
+    if (name) {
+      try {
+        const current = await this.request(`${PHOTO_CORE}/${encodeURIComponent(name)}`, {}, 20000);
+        const updated = {
+          ...current,
+          spec: {
+            ...(current?.spec || {}),
+            displayName: options.displayName || current?.spec?.displayName || filename,
+            description: options.description || current?.spec?.description || '',
+            tags: Array.isArray(options.tags) && options.tags.length ? options.tags : current?.spec?.tags || [],
+            groupName: groupCandidates.find(Boolean) || current?.spec?.groupName || '',
+          },
+        };
+        photo = await this.request(`${PHOTO_CORE}/${encodeURIComponent(name)}`, {
+          method: 'PUT',
+          body: updated,
+        }, 20000);
+      } catch (err) {
+        // 元数据更新失败不影响已上传的图片。
+        photo = { ...photo, _updateWarning: safeError(err) };
+      }
+    }
+    return photo;
   }
 }
 

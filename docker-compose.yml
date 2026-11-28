@@ -1,18 +1,24 @@
 services:
   halo-publisher:
-    build: .
-    image: halo-publisher-assistant:latest
+    build:
+      # context 相对 docker-compose.yml 所在目录，避免执行目录不对时找不到 Dockerfile
+      context: .
+      dockerfile: Dockerfile
+    # 不设 image: 字段 —— 只有 build 定义时，up 会在本地构建镜像，
+    # 不会去 Docker Hub 拉取不存在的镜像名（避免 "halo-publisher Pulling" 失败）
     container_name: halo-publisher
     restart: unless-stopped
     ports:
+      # 冒号左边是宿主机端口，可用 PUBLISHER_PORT 环境变量覆盖
       - "${PUBLISHER_PORT:-3789}:3789"
     environment:
       PORT: 3789
       TZ: Asia/Shanghai
     volumes:
+      # store.json、图片/Word 下载文件都保存在此卷，容器重建不丢失
       - halo-publisher-data:/app/data
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3789/api/settings').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3789/login.html').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

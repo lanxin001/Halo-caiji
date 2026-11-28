@@ -12,6 +12,7 @@ data/*
 # 日志与临时文件
 *.log
 *.tmp
+.tmp/
 .DS_Store
 
 # 编辑器
