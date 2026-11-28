@@ -658,6 +658,12 @@ function fillEditor(draft) {
   $('#draftContent').value = draft.content || '';
   setReplaceResult('');
   const infoParts = [];
+  if (draft.coverSource) {
+    if (draft.coverSource.status === 'ok') infoParts.push('封面：已本地化');
+    else if (draft.coverSource.status === 'failed') infoParts.push(`封面：本地化失败（${draft.coverSource.error || '未知'}）`);
+  } else if (draft.cover && /\/upload\//i.test(draft.cover)) {
+    infoParts.push('封面：已本地化');
+  }
   if (draft.haloName) infoParts.push(`Halo 文章：${draft.haloName}`);
   if (draft.localFiles?.directory) {
     infoParts.push(`本地文件：${(draft.localFiles.images || []).length} 图 / ${(draft.localFiles.documents || []).length} Word · ${draft.localFiles.directory}`);
@@ -829,6 +835,33 @@ async function runAi() {
   } finally {
     btn.disabled = false;
     btn.textContent = 'AI 处理';
+  }
+}
+
+async function uploadDraftCover() {
+  if (!currentDraftId) return toast('请先选择一篇草稿', 'error');
+  await saveCurrentDraft();
+  const btn = $('#doUploadCover');
+  btn.disabled = true;
+  btn.textContent = '本地化中...';
+  try {
+    const data = await api(`/api/drafts/${currentDraftId}/upload-cover`, { method: 'POST', body: {} });
+    await loadDrafts();
+    const result = data.result || {};
+    if (result.status === 'failed') {
+      toast(`封面本地化失败：${result.error || '未知错误'}`, 'error');
+    } else if (result.status === 'ok') {
+      toast('封面已本地化到 Halo 附件库', 'success');
+      $('#draftCover').value = result.cover || $('#draftCover').value;
+    } else {
+      toast(`封面无需转存：${result.reason || '已本地化'}`, 'success');
+      if (result.cover) $('#draftCover').value = result.cover;
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '封面本地化';
   }
 }
 
@@ -1397,6 +1430,7 @@ function bindEvents() {
   $('#replaceAll').addEventListener('click', () => applyReplace(true));
 
   $('#doAi').addEventListener('click', runAi);
+  $('#doUploadCover')?.addEventListener('click', uploadDraftCover);
   $('#doUploadImages').addEventListener('click', uploadDraftImages);
   $('#doUploadAttachments')?.addEventListener('click', uploadDraftAttachments);
   $('#doDownloadLocal')?.addEventListener('click', downloadDraftLocalFiles);

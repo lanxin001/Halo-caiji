@@ -10,7 +10,7 @@ const { processArticle, testConnection: testAi } = require('./ai');
 const { testSearch } = require('./search');
 const { runSearchTask, nextRunFromNow } = require('./searchRunner');
 const { markdownToHtml, slugify, truncate, newId, safeError, stripWordMianFeiSeoText, stripWordMianFeiSeoLines } = require('./utils');
-const { getClient, findDraft, updateDraft, saveToHalo, uploadImages, uploadAttachments } = require('./publisher');
+const { getClient, findDraft, updateDraft, saveToHalo, uploadCover, uploadImages, uploadAttachments } = require('./publisher');
 const scheduler = require('./scheduler');
 const auth = require('./auth');
 const users = require('./users');
@@ -658,6 +658,17 @@ app.post('/api/ai/batch', async (req, res) => {
       }
     }
     res.json({ ok: true, results });
+  } catch (err) {
+    jsonError(res, err);
+  }
+});
+
+// 封面本地化
+app.post('/api/drafts/:id/upload-cover', async (req, res) => {
+  try {
+    if (!requireOwn(req, res, 'drafts', req.params.id, '草稿')) return;
+    const result = await uploadCover(req.params.id);
+    res.json({ ok: result.status !== 'failed', result });
   } catch (err) {
     jsonError(res, err);
   }

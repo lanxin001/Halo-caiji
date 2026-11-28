@@ -4,7 +4,25 @@ const { HaloClient } = require('./halo');
 const { resolveAttachmentUrl } = require('./wordmianfei');
 const { safeError, stripWordMianFeiSeoText } = require('./utils');
 
+// 图片转存缓存按用户隔离，避免多用户站点串用同一转存地址。
 const imageCache = new Map();
+
+function cacheKey(ownerId, url) {
+  return `${ownerId || '_'}::${url}`;
+}
+
+function cachedHaloUrl(ownerId, url) {
+  return imageCache.get(cacheKey(ownerId, url)) || '';
+}
+
+function ownerCachedTargets(ownerId) {
+  const prefix = `${ownerId || '_'}::`;
+  const targets = [];
+  for (const [key, value] of imageCache) {
+    if (key.startsWith(prefix)) targets.push(value);
+  }
+  return targets;
+}
 
 function getClient(ownerId = null) {
   // 有 owner 时使用其个人站点配置；无 owner 仅用于兼容旧调用。
@@ -40,11 +58,18 @@ function stripSourceInfo(content = '') {
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** 发布前准备：转存图片和附件，并清除来源署名。单步失败只记录日志，不阻断发布。 */
+/** 发布前准备：转存封面、图片和附件，并清除来源署名。单步失败只记录日志，不阻断发布。 */
 async function prepareForPublish(id) {
   const draft = findDraft(id);
   if (!draft) throw new Error('草稿不存在');
-  const transfer = { images: null, attachments: null, stripped: false, errors: [] };
+  const transfer = { cover: null, images: null, attachments: null, stripped: false, errors: [] };
+  try {
+    transfer.cover = await uploadCover(id);
+  } catch (err) {
+    const error = safeError(err);
+    transfer.errors.push(`封面本地化：${error}`);
+    store.addLog('warn', '发布前封面本地化失败', `${draft.title}：${error}`, draft.ownerId);
+  }
   try {
     transfer.images = await uploadImages(id, { addAttribution: false });
   } catch (err) {
@@ -94,6 +119,97 @@ async function saveToHalo(id, published = false) {
   };
 }
 
+/**
+ * 把草稿封面（外链地址）转存到当前用户的 Halo 附件库，并把 draft.cover 换成站内地址。
+ * - 已经是本站地址 / 转存过的封面会跳过，保证幂等。
+ * - 封面与正文图片是同一地址时，复用图片转存结果，避免重复上传。
+ * - 转存失败保留原封面，不阻断发布。
+ */
+async function uploadCover(id) {
+  const draft = findDraft(id);
+  if (!draft) throw new Error('草稿不存在');
+  const original = String(draft.cover || '').trim();
+  const result = {
+    total: original ? 1 : 0, uploaded: 0, failed: 0, skipped: 0,
+    cover: original, haloUrl: '', status: 'skipped', reason: '', error: '',
+  };
+  if (!original) {
+    result.reason = '未设置封面';
+    return result;
+  }
+  if (!/^https?:\/\//i.test(original)) {
+    result.reason = '封面不是外链地址，无需转存';
+    return result;
+  }
+
+  const ownerId = draft.ownerId || null;
+  const config = users.getHaloConfig(ownerId);
+  const baseUrl = String(config.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+  // 已指向本站（含 /upload/ 附件地址），视为已本地化。
+  if (/\/upload\//i.test(original) || (baseUrl && original.toLowerCase().startsWith(baseUrl))) {
+    result.reason = '封面已是本站地址';
+    result.haloUrl = original;
+    return result;
+  }
+
+  const coverSource = draft.coverSource || {};
+  if (coverSource.status === 'ok' && coverSource.haloUrl && coverSource.originalUrl === original) {
+    updateDraft(id, { cover: coverSource.haloUrl });
+    result.reason = '封面已转存过，复用记录';
+    result.haloUrl = coverSource.haloUrl;
+    result.cover = coverSource.haloUrl;
+    result.skipped = 1;
+    return result;
+  }
+
+  // 正文图片转存缓存或已记录的图片来源中若已有该封面，直接复用。
+  const imageSources = Array.isArray(draft.imageSources) ? draft.imageSources : [];
+  const reused = cachedHaloUrl(ownerId, original)
+    || imageSources.find((item) => item.originalUrl === original && item.haloUrl)?.haloUrl;
+  if (reused) {
+    updateDraft(id, {
+      cover: reused,
+      coverSource: { originalUrl: original, haloUrl: reused, status: 'ok', source: 'image', updatedAt: new Date().toISOString() },
+    });
+    result.reason = '复用正文图片转存结果';
+    result.haloUrl = reused;
+    result.cover = reused;
+    result.skipped = 1;
+    return result;
+  }
+
+  try {
+    const client = getClient(ownerId);
+    const collectorSettings = users.getSettings(ownerId).collector;
+    const uploaded = await client.uploadImageFromUrl(original, collectorSettings.userAgent, {
+      referer: draft.imageReferer || '',
+    });
+    const haloUrl = uploaded.url;
+    updateDraft(id, {
+      cover: haloUrl,
+      coverSource: {
+        originalUrl: original, haloUrl, status: 'ok',
+        source: uploaded.source || 'upload', updatedAt: new Date().toISOString(),
+      },
+    });
+    result.uploaded = 1;
+    result.status = 'ok';
+    result.haloUrl = haloUrl;
+    result.cover = haloUrl;
+    store.addLog('info', '封面已本地化', `${draft.title}：${original} → ${haloUrl}`, ownerId);
+  } catch (err) {
+    const error = safeError(err);
+    result.failed = 1;
+    result.status = 'failed';
+    result.error = error;
+    updateDraft(id, {
+      coverSource: { originalUrl: original, haloUrl: '', status: 'failed', error, updatedAt: new Date().toISOString() },
+    });
+    store.addLog('warn', '封面本地化失败', `${draft.title}：${error}`, ownerId);
+  }
+  return result;
+}
+
 function markdownUrl(url = '') {
   return `<${String(url).replace(/>/g, '%3E').replace(/\s/g, '%20')}>`;
 }
@@ -124,7 +240,7 @@ async function uploadImages(id, { addAttribution } = {}) {
   const matches = [...String(draft.content || '').matchAll(imageRegex)];
   const sources = Array.isArray(draft.imageSources) ? draft.imageSources.slice() : [];
   const transferred = new Set([
-    ...imageCache.values(),
+    ...ownerCachedTargets(draft.ownerId),
     ...sources.map((item) => item.haloUrl).filter(Boolean),
   ]);
   if (!matches.length) {
@@ -153,7 +269,7 @@ async function uploadImages(id, { addAttribution } = {}) {
           referer: draft.imageReferer || '',
         });
         target = result.url;
-        imageCache.set(url, target);
+        imageCache.set(cacheKey(draft.ownerId, url), target);
         uploaded += 1;
         results.push({ url, status: 'ok', target });
       } catch (err) {
@@ -312,5 +428,5 @@ async function uploadAttachments(id) {
 
 module.exports = {
   getClient, findDraft, updateDraft, saveToHalo,
-  uploadImages, uploadAttachments, prepareForPublish, stripSourceInfo,
+  uploadCover, uploadImages, uploadAttachments, prepareForPublish, stripSourceInfo,
 };
